@@ -45,7 +45,12 @@ const envSchema = z
     DB_POOL_MIN: z.coerce.number().int().min(0).max(100).default(2),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DB_SSL: booleanFromEnv.default(false),
-    DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(5000)
+    DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(5000),
+    AI_PROVIDER: z.string().default('openai-compatible'),
+    AI_API_KEY: z.string().optional().default(''),
+    AI_MODEL: z.string().default('gpt-4o-mini'),
+    AI_BASE_URL: z.string().default('https://api.openai.com/v1'),
+    AI_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(8000)
   })
   .superRefine((data, ctx) => {
     if (
