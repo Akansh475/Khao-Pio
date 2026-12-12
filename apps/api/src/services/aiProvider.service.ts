@@ -1,0 +1,242 @@
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import type {
+  GroupPreferenceSummaryDto,
+  RecommendationEcosystem,
+  RecommendationGenerationMode,
+  RecommendationItemDto
+} from '@squadchoice/shared';
+import { env } from '../config/env.js';
+import { generateDeterministicRecommendations } from '../engine/scoring.js';
+
+const aiItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(2).max(120).optional(),
+  overallCompatibilityScore: z.number().min(0).max(100),
+  fairnessScore: z.number().min(0).max(100).optional(),
+  reasons: z.array(z.string().min(1).max(240)).min(1).max(6),
+  compromises: z.array(z.string().min(1).max(240)).max(5).default([])
+});
+
+const aiPayloadSchema = z.object({
+  recommendations: z.array(aiItemSchema).min(1).max(8)
+});
+
+export interface AiProviderConfig {
+  provider: string;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  timeoutMs: number;
+}
+
+export interface AiGenerationOutcome {
+  mode: RecommendationGenerationMode;
+  providerLabel: string;
+  fallbackReason: string | null;
+  results: RecommendationItemDto[];
+}
+
+export type FetchLike = (
+  input: string | URL | Request,
+  init?: RequestInit
+) => Promise<Response>;
+
+export class AiProviderService {
+  private readonly config: AiProviderConfig;
+  private readonly fetchImpl: FetchLike;
+
+  constructor(
+    config: AiProviderConfig = {
+      provider: env.AI_PROVIDER,
+      apiKey: env.AI_API_KEY.trim(),
+      model: env.AI_MODEL,
+      baseUrl: env.AI_BASE_URL.replace(/\/$/, ''),
+      timeoutMs: env.AI_TIMEOUT_MS
+    },
+    fetchImpl: FetchLike = fetch
+  ) {
+    this.config = config;
+    this.fetchImpl = fetchImpl;
+  }
+
+  public async generateRecommendations(params: {
+    summary: GroupPreferenceSummaryDto;
+    ecosystem: RecommendationEcosystem;
+    maxResults?: number;
+  }): Promise<AiGenerationOutcome> {
+    const { summary, ecosystem, maxResults = 5 } = params;
+
+    const baseline = generateDeterministicRecommendations({
+      summary,
+      ecosystem,
+      maxResults
+    });
+
+    if (baseline.length === 0) {
+      return {
+        mode: 'deterministic-fallback',
+        providerLabel: 'deterministic-engine',
+        fallbackReason: this.config.apiKey
+          ? 'No candidates passed all hard constraints; skipped AI ranking.'
+          : 'AI_API_KEY is not configured; evaluated via deterministic constraint engine.',
+        results: []
+      };
+    }
+
+    if (!this.config.apiKey) {
+      return {
+        mode: 'deterministic-fallback',
+        providerLabel: 'deterministic-engine',
+        fallbackReason:
+          'AI_API_KEY is not configured; generated using the deterministic fairness scoring engine.',
+        results: baseline
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.config.apiKey}`
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.config.model,
+          temperature: 0.2,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are SquadAI, a fairness-aware group food decision engine. Only rank and explain the provided pre-verified hard-constraint-safe dining concepts. Never invent real restaurants or override allergies, dietary restrictions, or budget limits. Respond strictly with JSON: {"recommendations":[{"id":"...","overallCompatibilityScore":0-100,"fairnessScore":0-100,"reasons":["..."],"compromises":["..."]}]}.'
+            },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                ecosystem,
+                hardConstraints: summary.hardConstraints,
+                softPreferences: summary.softPreferences,
+                conflicts: summary.conflicts,
+                safeCandidates: baseline.map((item) => ({
+                  id: item.id,
+                  title: item.title,
+                  cuisine: item.cuisine,
+                  category: item.category,
+                  estimatedBudgetPerPerson: item.estimatedBudgetPerPerson,
+                  baselineCompatibilityScore: item.overallCompatibilityScore,
+                  baselineFairnessScore: item.fairnessScore,
+                  membersSatisfiedCount: item.membersSatisfiedCount,
+                  totalMembersEvaluated: item.totalMembersEvaluated
+                }))
+              })
+            }
+          ]
+        })
+      });
+
+      if (!response.ok) {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason: `AI provider returned HTTP ${response.status}; fell back to deterministic scoring engine.`,
+          results: baseline
+        };
+      }
+
+      const rawJson = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = rawJson?.choices?.[0]?.message?.content;
+      if (!content || typeof content !== 'string') {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason:
+            'AI provider returned an empty payload; fell back to deterministic scoring engine.',
+          results: baseline
+        };
+      }
+
+      const parsedContent = JSON.parse(content) as unknown;
+      const validated = aiPayloadSchema.safeParse(parsedContent);
+      if (!validated.success) {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason:
+            'AI provider response failed schema validation; fell back to deterministic scoring engine.',
+          results: baseline
+        };
+      }
+
+      const baselineById = new Map(baseline.map((item) => [item.id, item]));
+      const merged: RecommendationItemDto[] = [];
+      const usedIds = new Set<string>();
+
+      for (const aiItem of validated.data.recommendations) {
+        const base = baselineById.get(aiItem.id);
+        if (!base || usedIds.has(aiItem.id)) continue;
+        usedIds.add(aiItem.id);
+
+        merged.push({
+          ...base,
+          id: crypto.randomUUID(),
+          overallCompatibilityScore: Math.round(aiItem.overallCompatibilityScore),
+          fairnessScore:
+            aiItem.fairnessScore !== undefined
+              ? Math.round(aiItem.fairnessScore)
+              : base.fairnessScore,
+          reasons: aiItem.reasons,
+          compromises: aiItem.compromises,
+          hardConstraintsPassed: true
+        });
+      }
+
+      if (merged.length === 0) {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason:
+            'AI provider did not reference valid hard-constraint-safe candidates; fell back to deterministic scoring engine.',
+          results: baseline
+        };
+      }
+
+      // Append any remaining verified baseline items not included by AI up to maxResults
+      for (const base of baseline) {
+        if (merged.length >= maxResults) break;
+        if (!usedIds.has(base.id)) {
+          merged.push({ ...base, id: crypto.randomUUID() });
+        }
+      }
+
+      const ranked = merged
+        .slice(0, maxResults)
+        .map((item, idx) => ({ ...item, rank: idx + 1 }));
+
+      return {
+        mode: 'ai',
+        providerLabel: `${this.config.provider}:${this.config.model}`,
+        fallbackReason: null,
+        results: ranked
+      };
+    } catch (error) {
+      const isAbort = error instanceof Error && error.name === 'AbortError';
+      return {
+        mode: 'deterministic-fallback',
+        providerLabel: 'deterministic-engine',
+        fallbackReason: isAbort
+          ? `AI provider timed out after ${this.config.timeoutMs}ms; fell back to deterministic scoring engine.`
+          : 'AI provider request failed; fell back to deterministic scoring engine.',
+        results: baseline
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
