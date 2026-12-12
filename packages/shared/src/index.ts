@@ -324,3 +324,230 @@ export const AVATAR_PRESETS = [
   { id: 'cobalt', label: 'Table Cobalt', color: '#2563eb', initialsBg: 'preset:cobalt' },
   { id: 'plum', label: 'Fig Plum', color: '#7c3aed', initialsBg: 'preset:plum' }
 ] as const;
+
+// ==========================================
+// Part 3: SquadAI Decision Engine & Voting
+// ==========================================
+
+export type DietaryStyle =
+  | 'omnivore'
+  | 'vegetarian'
+  | 'vegan'
+  | 'pescatarian'
+  | 'eggetarian';
+
+export type RecommendationEcosystem = 'shared' | 'squad-dine' | 'squad-order';
+
+export type RecommendationGenerationMode = 'ai' | 'deterministic-fallback';
+
+export type VotingSessionStatus = 'OPEN' | 'CLOSED';
+
+export interface MemberGroupPreferenceDto {
+  groupId: string;
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  role: GroupRole;
+  preferredCuisines: string[];
+  dietaryStyle: DietaryStyle;
+  dietaryRestrictions: string[];
+  foodAllergies: string[];
+  maxIndividualBudget: number | null;
+  preferredFoodCategories: string[];
+  dislikedIngredients: string[];
+  ambiencePreferences: string[];
+  additionalNotes: string;
+  hasCustomGroupPreferences: boolean;
+  updatedAt: string;
+}
+
+export interface UpdateMemberPreferencePayload {
+  preferredCuisines: string[];
+  dietaryStyle: DietaryStyle;
+  dietaryRestrictions: string[];
+  foodAllergies: string[];
+  maxIndividualBudget: number | null;
+  preferredFoodCategories: string[];
+  dislikedIngredients: string[];
+  ambiencePreferences: string[];
+  additionalNotes: string;
+}
+
+export interface RankedPreferenceItem {
+  name: string;
+  count: number;
+  share: number;
+}
+
+export interface GroupConflictDto {
+  id: string;
+  type: 'dietary' | 'budget' | 'cuisine' | 'ingredient';
+  severity: 'high' | 'medium' | 'low';
+  summary: string;
+  details: string;
+}
+
+export interface GroupHardConstraintsDto {
+  allergies: string[];
+  strictDietaryRestrictions: string[];
+  dietaryFloor: DietaryStyle;
+  groupMaxBudgetPerPerson: number;
+  effectiveMaxBudgetPerPerson: number;
+  lowestIndividualBudget: number | null;
+  highestIndividualBudget: number | null;
+  excludedIngredients: string[];
+}
+
+export interface GroupSoftPreferencesDto {
+  rankedCuisines: RankedPreferenceItem[];
+  rankedFoodCategories: RankedPreferenceItem[];
+  rankedAmbience: RankedPreferenceItem[];
+  additionalNotes: Array<{ memberName: string; note: string }>;
+}
+
+export interface GroupPreferenceSummaryDto {
+  groupId: string;
+  groupName: string;
+  totalMembers: number;
+  submittedCount: number;
+  compatibilityIndex: number;
+  hardConstraints: GroupHardConstraintsDto;
+  softPreferences: GroupSoftPreferencesDto;
+  conflicts: GroupConflictDto[];
+  memberPreferences: MemberGroupPreferenceDto[];
+  updatedAt: string;
+}
+
+export interface RecommendationItemDto {
+  id: string;
+  rank: number;
+  title: string;
+  cuisine: string;
+  category: string;
+  dietaryTags: string[];
+  estimatedBudgetPerPerson: number;
+  overallCompatibilityScore: number;
+  membersSatisfiedCount: number;
+  totalMembersEvaluated: number;
+  budgetCompatibilityScore: number;
+  dietaryCompatibilityScore: number;
+  preferenceCompatibilityScore: number;
+  fairnessScore: number;
+  reasons: string[];
+  compromises: string[];
+  excludedAllergens: string[];
+  hardConstraintsPassed: boolean;
+}
+
+export interface RecommendationSessionDto {
+  id: string;
+  groupId: string;
+  createdByUserId: string;
+  ecosystem: RecommendationEcosystem;
+  mode: RecommendationGenerationMode;
+  providerLabel: string;
+  fallbackReason: string | null;
+  summarySnapshot: GroupPreferenceSummaryDto;
+  results: RecommendationItemDto[];
+  createdAt: string;
+}
+
+export interface GenerateRecommendationsPayload {
+  ecosystem?: RecommendationEcosystem;
+  maxResults?: number;
+}
+
+export interface VotingOptionDto {
+  id: string;
+  votingSessionId: string;
+  recommendationResultId: string | null;
+  title: string;
+  description: string;
+  sortOrder: number;
+  voteCount: number;
+  voteShare: number;
+}
+
+export interface VotingSessionDto {
+  id: string;
+  groupId: string;
+  createdByUserId: string;
+  title: string;
+  description: string;
+  ecosystem: RecommendationEcosystem;
+  status: VotingSessionStatus;
+  singleChoice: true;
+  closesAt: string | null;
+  closedAt: string | null;
+  isExpired: boolean;
+  totalVotes: number;
+  eligibleVotersCount: number;
+  userVotedOptionId: string | null;
+  winningOptionIds: string[];
+  options: VotingOptionDto[];
+  createdAt: string;
+}
+
+export interface CreateVotingOptionInput {
+  title: string;
+  description?: string;
+  recommendationResultId?: string | null;
+}
+
+export interface CreateVotingSessionPayload {
+  title: string;
+  description?: string;
+  ecosystem?: RecommendationEcosystem;
+  durationMinutes?: number | null;
+  options: CreateVotingOptionInput[];
+}
+
+export interface CastVotePayload {
+  optionId: string;
+}
+
+export const DIETARY_STYLE_OPTIONS: ReadonlyArray<{
+  value: DietaryStyle;
+  label: string;
+  description: string;
+}> = [
+  { value: 'omnivore', label: 'Omnivore', description: 'Open to all meats, seafood & plant foods' },
+  { value: 'pescatarian', label: 'Pescatarian', description: 'Plant-based plus seafood, no poultry/meat' },
+  { value: 'eggetarian', label: 'Eggetarian', description: 'Vegetarian plus eggs' },
+  { value: 'vegetarian', label: 'Vegetarian', description: 'No meat, poultry, or seafood' },
+  { value: 'vegan', label: 'Vegan', description: 'Strictly plant-based, no animal products' }
+] as const;
+
+export const FOOD_CATEGORY_OPTIONS = [
+  'Bowls & Salads',
+  'Noodles & Ramen',
+  'Pizza & Flatbreads',
+  'Curries & Rice',
+  'Tacos & Wraps',
+  'Grilled & Skewers',
+  'Sushi & Poke',
+  'Burgers & Sandwiches',
+  'Small Plates & Mezze',
+  'Soups & Comfort Food'
+] as const;
+
+export const DISLIKED_INGREDIENT_OPTIONS = [
+  'Cilantro',
+  'Mushrooms',
+  'Olives',
+  'Onions',
+  'Bell Peppers',
+  'Excessive Chili / Heat',
+  'Mayo / Heavy Cream',
+  'Seafood / Anchovies'
+] as const;
+
+export const AMBIENCE_PREFERENCE_OPTIONS = [
+  'Casual & Quick',
+  'Cozy Sit-Down',
+  'Group-Friendly Sharing',
+  'Quiet Conversation',
+  'Outdoor / Patio',
+  'Fast Delivery Friendly'
+] as const;
+
