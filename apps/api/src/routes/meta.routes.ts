@@ -9,19 +9,21 @@ metaRouter.get('/', (req, res) => {
     product: PRODUCT_IDENTITY,
     modules: SQUAD_MODULES,
     phase: {
-      part: 2,
-      label: 'Authentication, Profiles & Group Management',
+      part: 3,
+      label: 'SquadAI Shared Group Decision Engine & Voting',
       implementedCapabilities: [
         'Frontend & backend TypeScript workspace foundation',
         'Client-side routing & reusable design system',
         'Express REST API structure & PostgreSQL migrations',
         'User authentication (register, login, logout, persistent sessions)',
-        'User dietary profiles & group management with HOST/MEMBER roles'
+        'User dietary profiles & group management with HOST/MEMBER roles',
+        'SquadAI group preference aggregation & hard-constraint filtering',
+        'Fairness-aware recommendation scoring with AI & deterministic fallback',
+        'Reusable single-choice group voting sessions with live results'
       ],
       upcomingCapabilities: [
         'SquadDine restaurant discovery integrations',
         'SquadOrder group cart workflows',
-        'SquadAI shared decision engine',
         'SquadPay payment orchestration'
       ]
     }

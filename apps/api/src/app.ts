@@ -9,9 +9,11 @@ import { notFoundHandler } from './middleware/notFound.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
 import type { DataStore } from './repositories/index.js';
 import { createApiV1Router } from './routes/index.js';
+import type { AiProviderService } from './services/aiProvider.service.js';
 
 export interface CreateAppOptions {
   dataStore?: DataStore | null;
+  aiProvider?: AiProviderService;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -37,7 +39,13 @@ export function createApp(options: CreateAppOptions = {}) {
     app.use(morgan(env.LOG_LEVEL));
   }
 
-  app.use(env.API_PREFIX, createApiV1Router({ dataStore: options.dataStore }));
+  app.use(
+    env.API_PREFIX,
+    createApiV1Router({
+      dataStore: options.dataStore,
+      aiProvider: options.aiProvider
+    })
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);
