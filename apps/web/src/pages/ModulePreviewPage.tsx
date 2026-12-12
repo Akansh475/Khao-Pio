@@ -54,9 +54,18 @@ export function ModulePreviewPage({ module }: ModulePreviewPageProps) {
                 marginBlockStart: 'var(--space-2)'
               }}
             >
-              Part 1 establishes clean navigation, shared TypeScript contracts, and UI primitives
-              without premature authentication, AI, restaurant APIs, ordering, or payment logic.
+              {module.id === 'squad-ai'
+                ? 'SquadAI is live inside every group workspace—collecting member preferences, enforcing hard dietary & allergy constraints, scoring fair options, and powering group votes.'
+                : 'This module route is prepared for upcoming phases while SquadAI decision intelligence and group voting are active inside your groups.'}
             </p>
+
+            {module.id === 'squad-ai' ? (
+              <div style={{ marginBlockStart: 'var(--space-4)' }}>
+                <Button to="/groups" variant="primary" size="sm">
+                  Open My Groups to Use SquadAI
+                </Button>
+              </div>
+            ) : null}
 
             <h3 style={{ marginBlockStart: 'var(--space-6)', fontSize: 'var(--text-base)' }}>
               Explore Other Pillars

@@ -1,0 +1,130 @@
+@layer components {
+  .sc-voting-page {
+    padding-block: clamp(2rem, 5vw, 4rem);
+  }
+
+  .sc-voting-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-block-end: var(--space-5);
+  }
+
+  .sc-voting-header {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    margin-block-end: var(--space-8);
+  }
+
+  .sc-voting-layout {
+    display: grid;
+    gap: var(--space-8);
+    grid-template-columns: 1fr;
+  }
+
+  .sc-voting-create-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .sc-voting-option-input-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .sc-voting-sessions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+
+  .sc-voting-session-card {
+    gap: var(--space-4);
+  }
+
+  .sc-voting-session-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .sc-voting-options-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .sc-vote-option {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface-muted);
+    transition:
+      border-color var(--transition-fast),
+      background-color var(--transition-fast);
+  }
+
+  .sc-vote-option--selectable {
+    cursor: pointer;
+  }
+
+  .sc-vote-option--selected {
+    border-color: var(--accent-primary);
+    background-color: var(--accent-coral-bg);
+  }
+
+  .sc-vote-option--winner {
+    border-color: var(--accent-sage);
+    background-color: var(--accent-sage-bg);
+  }
+
+  .sc-vote-option__row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .sc-vote-option__label {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    font-weight: 700;
+    font-size: var(--text-sm);
+  }
+
+  .sc-vote-option__label input[type='radio'] {
+    margin-block-start: 0.2rem;
+    accent-color: var(--accent-primary);
+  }
+
+  .sc-vote-option__stats {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .sc-voting-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--border-subtle);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+  }
+}

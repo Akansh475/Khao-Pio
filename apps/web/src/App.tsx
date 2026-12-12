@@ -6,14 +6,18 @@ import { PageShell } from './components/layout/PageShell';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { GroupDashboardPage } from './pages/GroupDashboardPage';
+import { GroupPreferencesPage } from './pages/GroupPreferencesPage';
 import { GroupsPage } from './pages/GroupsPage';
+import { GroupVotingPage } from './pages/GroupVotingPage';
 import { JoinGroupPage } from './pages/JoinGroupPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModulePreviewPage } from './pages/ModulePreviewPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { RecommendationDetailPage } from './pages/RecommendationDetailPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { SquadAiDashboardPage } from './pages/SquadAiDashboardPage';
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -86,6 +90,38 @@ export function AppRoutes() {
               element={
                 <ProtectedRoute>
                   <GroupDashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/preferences"
+              element={
+                <ProtectedRoute>
+                  <GroupPreferencesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/ai"
+              element={
+                <ProtectedRoute>
+                  <SquadAiDashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/ai/recommendations/:sessionId"
+              element={
+                <ProtectedRoute>
+                  <RecommendationDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/voting"
+              element={
+                <ProtectedRoute>
+                  <GroupVotingPage />
                 </ProtectedRoute>
               }
             />
