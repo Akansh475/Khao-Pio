@@ -1,0 +1,98 @@
+@layer components {
+  .sc-prefs-page {
+    padding-block: clamp(2rem, 5vw, 4rem);
+  }
+
+  .sc-prefs-page__top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-block-end: var(--space-5);
+  }
+
+  .sc-prefs-page__header {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    margin-block-end: var(--space-8);
+  }
+
+  .sc-prefs-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+
+  .sc-prefs-card {
+    gap: var(--space-5);
+  }
+
+  .sc-diet-radio-group {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .sc-diet-radio-group__legend {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-primary);
+    padding: 0;
+  }
+
+  .sc-diet-radio-grid {
+    display: grid;
+    gap: var(--space-3);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  }
+
+  .sc-diet-radio-option {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface-muted);
+    cursor: pointer;
+    transition:
+      border-color var(--transition-fast),
+      background-color var(--transition-fast);
+  }
+
+  .sc-diet-radio-option:has(:checked) {
+    border-color: var(--accent-primary);
+    background-color: var(--accent-coral-bg);
+  }
+
+  .sc-diet-radio-option input[type='radio'] {
+    margin-block-start: 0.2rem;
+    accent-color: var(--accent-primary);
+  }
+
+  .sc-diet-radio-option__title {
+    display: block;
+    font-size: var(--text-sm);
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .sc-diet-radio-option__desc {
+    display: block;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .sc-prefs-squad-list {
+    display: grid;
+    gap: var(--space-4);
+    margin-block-start: var(--space-6);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  }
+}

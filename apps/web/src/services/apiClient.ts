@@ -1,19 +1,27 @@
 import type {
   ApiResponse,
   AuthSessionDto,
+  CastVotePayload,
   CreateGroupPayload,
   CreateInvitationPayload,
+  CreateVotingSessionPayload,
+  GenerateRecommendationsPayload,
   GroupDetailDto,
   GroupInvitationDto,
+  GroupPreferenceSummaryDto,
   GroupSummaryDto,
   HealthCheckData,
   InvitationPreviewDto,
   JoinGroupPayload,
   LoginPayload,
+  MemberGroupPreferenceDto,
   PlatformMetaData,
+  RecommendationSessionDto,
   RegisterPayload,
   UpdateGroupPayload,
-  UpdateProfilePayload
+  UpdateMemberPreferencePayload,
+  UpdateProfilePayload,
+  VotingSessionDto
 } from '@squadchoice/shared';
 import { webEnv } from '../config/env';
 
@@ -32,7 +40,7 @@ export class ApiClientError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -163,6 +171,108 @@ export const apiClient = {
       return fetchJson<{ invitation: InvitationPreviewDto }>(
         `/invitations/${encodeURIComponent(code)}`,
         { signal }
+      );
+    }
+  },
+  squadAi: {
+    getPreferences(
+      groupId: string,
+      signal?: AbortSignal
+    ): Promise<{ summary: GroupPreferenceSummaryDto }> {
+      return fetchJson<{ summary: GroupPreferenceSummaryDto }>(
+        `/groups/${groupId}/preferences`,
+        { signal }
+      );
+    },
+    updateMyPreferences(
+      groupId: string,
+      payload: UpdateMemberPreferencePayload
+    ): Promise<{
+      preference: MemberGroupPreferenceDto;
+      summary: GroupPreferenceSummaryDto;
+    }> {
+      return fetchJson<{
+        preference: MemberGroupPreferenceDto;
+        summary: GroupPreferenceSummaryDto;
+      }>(`/groups/${groupId}/preferences/me`, {
+        method: 'PUT',
+        body: payload
+      });
+    },
+    listRecommendations(
+      groupId: string,
+      signal?: AbortSignal
+    ): Promise<{ sessions: RecommendationSessionDto[] }> {
+      return fetchJson<{ sessions: RecommendationSessionDto[] }>(
+        `/groups/${groupId}/recommendations`,
+        { signal }
+      );
+    },
+    generateRecommendations(
+      groupId: string,
+      payload: GenerateRecommendationsPayload = {}
+    ): Promise<{ session: RecommendationSessionDto }> {
+      return fetchJson<{ session: RecommendationSessionDto }>(
+        `/groups/${groupId}/recommendations`,
+        { method: 'POST', body: payload }
+      );
+    },
+    getRecommendationSession(
+      groupId: string,
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<{ session: RecommendationSessionDto }> {
+      return fetchJson<{ session: RecommendationSessionDto }>(
+        `/groups/${groupId}/recommendations/${sessionId}`,
+        { signal }
+      );
+    }
+  },
+  voting: {
+    list(
+      groupId: string,
+      signal?: AbortSignal
+    ): Promise<{ sessions: VotingSessionDto[] }> {
+      return fetchJson<{ sessions: VotingSessionDto[] }>(`/groups/${groupId}/voting`, {
+        signal
+      });
+    },
+    create(
+      groupId: string,
+      payload: CreateVotingSessionPayload
+    ): Promise<{ session: VotingSessionDto }> {
+      return fetchJson<{ session: VotingSessionDto }>(`/groups/${groupId}/voting`, {
+        method: 'POST',
+        body: payload
+      });
+    },
+    getSession(
+      groupId: string,
+      votingSessionId: string,
+      signal?: AbortSignal
+    ): Promise<{ session: VotingSessionDto }> {
+      return fetchJson<{ session: VotingSessionDto }>(
+        `/groups/${groupId}/voting/${votingSessionId}`,
+        { signal }
+      );
+    },
+    castVote(
+      groupId: string,
+      votingSessionId: string,
+      payload: CastVotePayload
+    ): Promise<{ session: VotingSessionDto }> {
+      return fetchJson<{ session: VotingSessionDto }>(
+        `/groups/${groupId}/voting/${votingSessionId}/vote`,
+        { method: 'POST', body: payload }
+      );
+    },
+    close(
+      groupId: string,
+      votingSessionId: string
+    ): Promise<{ session: VotingSessionDto }> {
+      return fetchJson<{ session: VotingSessionDto }>(
+        `/groups/${groupId}/voting/${votingSessionId}/close`,
+        { method: 'POST' }
       );
     }
   }
