@@ -8,8 +8,11 @@ import {
   RefreshCw,
   Save,
   Settings,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
-  UserMinus
+  UserMinus,
+  Vote
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { GroupDetailDto } from '@squadchoice/shared';
@@ -262,8 +265,20 @@ export function GroupDashboardPage() {
           </Button>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-            <Button to="/profile" variant="secondary" size="sm">
-              Update My Preferences
+            <Button to={`/groups/${group.id}/ai`} variant="primary" size="sm">
+              <Sparkles size={15} aria-hidden="true" />
+              SquadAI Decision
+            </Button>
+            <Button to={`/groups/${group.id}/preferences`} variant="secondary" size="sm">
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              Group Preferences
+            </Button>
+            <Button to={`/groups/${group.id}/voting`} variant="secondary" size="sm">
+              <Vote size={15} aria-hidden="true" />
+              Voting
+            </Button>
+            <Button to="/profile" variant="ghost" size="sm">
+              My Profile
             </Button>
             {!isHost || group.memberCount === 1 ? (
               <Button
