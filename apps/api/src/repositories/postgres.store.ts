@@ -1,24 +1,39 @@
 import type pg from 'pg';
 import type {
   AuthUserDto,
+  DietaryStyle,
   GroupDetailDto,
   GroupInvitationDto,
   GroupMemberDto,
+  GroupPreferenceSummaryDto,
   GroupRole,
   GroupSummaryDto,
   InvitationPreviewDto,
-  UserProfileDto
+  MemberGroupPreferenceDto,
+  RecommendationEcosystem,
+  RecommendationGenerationMode,
+  RecommendationItemDto,
+  RecommendationSessionDto,
+  UpdateMemberPreferencePayload,
+  UserProfileDto,
+  VotingOptionDto,
+  VotingSessionDto,
+  VotingSessionStatus
 } from '@squadchoice/shared';
 import { AppError } from '../utils/apiResponse.js';
-import type {
-  CreateGroupInput,
-  CreateInvitationInput,
-  CreateUserInput,
-  DataStore,
-  MembershipRecord,
-  StoredUserWithHash,
-  UpdateGroupInput,
-  UpdateProfileInput
+import {
+  inferDietaryStyleFromProfile,
+  type CreateGroupInput,
+  type CreateInvitationInput,
+  type CreateRecommendationSessionInput,
+  type CreateUserInput,
+  type CreateVotingSessionInput,
+  type DataStore,
+  type GroupPreferencesContext,
+  type MembershipRecord,
+  type StoredUserWithHash,
+  type UpdateGroupInput,
+  type UpdateProfileInput
 } from './types.js';
 
 interface DbUserRow {
@@ -63,6 +78,17 @@ function mapAuthUserRow(row: DbUserRow): AuthUserDto {
     createdAt: toIso(row.created_at),
     profile: mapProfileRow(row)
   };
+}
+
+function computeWinningOptionIds(
+  status: VotingSessionStatus,
+  isExpired: boolean,
+  options: VotingOptionDto[]
+): string[] {
+  if (status !== 'CLOSED' && !isExpired) return [];
+  const maxVotes = options.reduce((max, opt) => Math.max(max, opt.voteCount), 0);
+  if (maxVotes <= 0) return [];
+  return options.filter((opt) => opt.voteCount === maxVotes).map((opt) => opt.id);
 }
 
 export class PostgresDataStore implements DataStore {
@@ -843,5 +869,807 @@ export class PostgresDataStore implements DataStore {
     } finally {
       client.release();
     }
+  }
+
+  // ==========================================
+  // Part 3: SquadAI Preferences, Recommendations & Voting
+  // ==========================================
+
+  public async getGroupPreferencesContext(
+    groupId: string
+  ): Promise<GroupPreferencesContext | null> {
+    const groupRes = await this.pool.query<{
+      id: string;
+      name: string;
+      max_budget_per_person: string;
+    }>('SELECT id, name, max_budget_per_person FROM groups WHERE id = $1 LIMIT 1', [groupId]);
+
+    const group = groupRes.rows[0];
+    if (!group) return null;
+
+    const rowsRes = await this.pool.query<{
+      user_id: string;
+      role: GroupRole;
+      full_name: string;
+      avatar_url: string | null;
+      food_budget: string | null;
+      profile_dietary_preferences: string[];
+      profile_favourite_cuisines: string[];
+      profile_food_restrictions: string[];
+      profile_updated_at: Date;
+      pref_id: string | null;
+      preferred_cuisines: string[] | null;
+      dietary_style: DietaryStyle | null;
+      dietary_restrictions: string[] | null;
+      food_allergies: string[] | null;
+      max_individual_budget: string | null;
+      preferred_food_categories: string[] | null;
+      disliked_ingredients: string[] | null;
+      ambience_preferences: string[] | null;
+      additional_notes: string | null;
+      pref_updated_at: Date | null;
+    }>(
+      `
+      SELECT
+        gm.user_id,
+        gm.role,
+        p.full_name,
+        p.avatar_url,
+        p.food_budget,
+        p.dietary_preferences AS profile_dietary_preferences,
+        p.favourite_cuisines AS profile_favourite_cuisines,
+        p.food_restrictions AS profile_food_restrictions,
+        p.updated_at AS profile_updated_at,
+        gmp.id AS pref_id,
+        gmp.preferred_cuisines,
+        gmp.dietary_style,
+        gmp.dietary_restrictions,
+        gmp.food_allergies,
+        gmp.max_individual_budget,
+        gmp.preferred_food_categories,
+        gmp.disliked_ingredients,
+        gmp.ambience_preferences,
+        gmp.additional_notes,
+        gmp.updated_at AS pref_updated_at
+      FROM group_memberships gm
+      INNER JOIN user_profiles p ON p.user_id = gm.user_id
+      LEFT JOIN group_member_preferences gmp
+        ON gmp.group_id = gm.group_id AND gmp.user_id = gm.user_id
+      WHERE gm.group_id = $1
+      ORDER BY (gm.role = 'HOST') DESC, gm.joined_at ASC
+      `,
+      [groupId]
+    );
+
+    const members: MemberGroupPreferenceDto[] = rowsRes.rows.map((row) => {
+      const hasCustom = Boolean(row.pref_id);
+      if (hasCustom) {
+        return {
+          groupId,
+          userId: row.user_id,
+          fullName: row.full_name,
+          avatarUrl: row.avatar_url,
+          role: row.role,
+          preferredCuisines: row.preferred_cuisines ?? [],
+          dietaryStyle: row.dietary_style ?? 'omnivore',
+          dietaryRestrictions: row.dietary_restrictions ?? [],
+          foodAllergies: row.food_allergies ?? [],
+          maxIndividualBudget: toNumberOrNull(row.max_individual_budget),
+          preferredFoodCategories: row.preferred_food_categories ?? [],
+          dislikedIngredients: row.disliked_ingredients ?? [],
+          ambiencePreferences: row.ambience_preferences ?? [],
+          additionalNotes: row.additional_notes ?? '',
+          hasCustomGroupPreferences: true,
+          updatedAt: toIso(row.pref_updated_at ?? row.profile_updated_at)
+        };
+      }
+
+      const profileDietary = row.profile_dietary_preferences ?? [];
+      return {
+        groupId,
+        userId: row.user_id,
+        fullName: row.full_name,
+        avatarUrl: row.avatar_url,
+        role: row.role,
+        preferredCuisines: row.profile_favourite_cuisines ?? [],
+        dietaryStyle: inferDietaryStyleFromProfile(profileDietary),
+        dietaryRestrictions: profileDietary.filter(
+          (d) => !['vegan', 'vegetarian', 'pescatarian', 'eggetarian', 'omnivore'].includes(d.toLowerCase())
+        ),
+        foodAllergies: row.profile_food_restrictions ?? [],
+        maxIndividualBudget: toNumberOrNull(row.food_budget),
+        preferredFoodCategories: [],
+        dislikedIngredients: [],
+        ambiencePreferences: [],
+        additionalNotes: '',
+        hasCustomGroupPreferences: false,
+        updatedAt: toIso(row.profile_updated_at)
+      };
+    });
+
+    return {
+      groupId: group.id,
+      groupName: group.name,
+      maxBudgetPerPerson: Number(group.max_budget_per_person),
+      members
+    };
+  }
+
+  public async upsertMemberGroupPreference(
+    groupId: string,
+    userId: string,
+    input: UpdateMemberPreferencePayload
+  ): Promise<MemberGroupPreferenceDto | null> {
+    await this.pool.query(
+      `
+      INSERT INTO group_member_preferences (
+        group_id,
+        user_id,
+        preferred_cuisines,
+        dietary_style,
+        dietary_restrictions,
+        food_allergies,
+        max_individual_budget,
+        preferred_food_categories,
+        disliked_ingredients,
+        ambience_preferences,
+        additional_notes,
+        updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+      ON CONFLICT (group_id, user_id)
+      DO UPDATE SET
+        preferred_cuisines = EXCLUDED.preferred_cuisines,
+        dietary_style = EXCLUDED.dietary_style,
+        dietary_restrictions = EXCLUDED.dietary_restrictions,
+        food_allergies = EXCLUDED.food_allergies,
+        max_individual_budget = EXCLUDED.max_individual_budget,
+        preferred_food_categories = EXCLUDED.preferred_food_categories,
+        disliked_ingredients = EXCLUDED.disliked_ingredients,
+        ambience_preferences = EXCLUDED.ambience_preferences,
+        additional_notes = EXCLUDED.additional_notes,
+        updated_at = now()
+      `,
+      [
+        groupId,
+        userId,
+        input.preferredCuisines,
+        input.dietaryStyle,
+        input.dietaryRestrictions,
+        input.foodAllergies,
+        input.maxIndividualBudget,
+        input.preferredFoodCategories,
+        input.dislikedIngredients,
+        input.ambiencePreferences,
+        input.additionalNotes
+      ]
+    );
+
+    const ctx = await this.getGroupPreferencesContext(groupId);
+    return ctx?.members.find((m) => m.userId === userId) ?? null;
+  }
+
+  public async saveGroupPreferenceSummary(summary: GroupPreferenceSummaryDto): Promise<void> {
+    await this.pool.query(
+      `
+      INSERT INTO group_preference_summaries (group_id, summary_json, compatibility_index, member_count, updated_at)
+      VALUES ($1, $2::jsonb, $3, $4, now())
+      ON CONFLICT (group_id)
+      DO UPDATE SET
+        summary_json = EXCLUDED.summary_json,
+        compatibility_index = EXCLUDED.compatibility_index,
+        member_count = EXCLUDED.member_count,
+        updated_at = now()
+      `,
+      [summary.groupId, JSON.stringify(summary), summary.compatibilityIndex, summary.totalMembers]
+    );
+  }
+
+  public async createRecommendationSession(
+    input: CreateRecommendationSessionInput
+  ): Promise<RecommendationSessionDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const sessionRes = await client.query<{ id: string; created_at: Date }>(
+        `
+        INSERT INTO recommendation_sessions (
+          group_id,
+          created_by_user_id,
+          ecosystem,
+          generation_mode,
+          provider_label,
+          fallback_reason,
+          summary_snapshot
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+        RETURNING id, created_at
+        `,
+        [
+          input.groupId,
+          input.createdByUserId,
+          input.ecosystem,
+          input.mode,
+          input.providerLabel,
+          input.fallbackReason,
+          JSON.stringify(input.summarySnapshot)
+        ]
+      );
+      const session = sessionRes.rows[0];
+
+      const storedResults: RecommendationItemDto[] = [];
+      for (const item of input.results) {
+        const resRow = await client.query<{ id: string }>(
+          `
+          INSERT INTO recommendation_results (
+            session_id,
+            rank,
+            title,
+            cuisine,
+            category,
+            dietary_tags,
+            estimated_budget,
+            overall_score,
+            members_satisfied,
+            total_members,
+            budget_score,
+            dietary_score,
+            preference_score,
+            fairness_score,
+            reasons,
+            compromises,
+            excluded_allergens,
+            hard_constraints_passed
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+          RETURNING id
+          `,
+          [
+            session.id,
+            item.rank,
+            item.title,
+            item.cuisine,
+            item.category,
+            item.dietaryTags,
+            item.estimatedBudgetPerPerson,
+            item.overallCompatibilityScore,
+            item.membersSatisfiedCount,
+            item.totalMembersEvaluated,
+            item.budgetCompatibilityScore,
+            item.dietaryCompatibilityScore,
+            item.preferenceCompatibilityScore,
+            item.fairnessScore,
+            item.reasons,
+            item.compromises,
+            item.excludedAllergens,
+            item.hardConstraintsPassed
+          ]
+        );
+        storedResults.push({
+          ...item,
+          id: resRow.rows[0].id
+        });
+      }
+
+      await client.query('COMMIT');
+      return {
+        id: session.id,
+        groupId: input.groupId,
+        createdByUserId: input.createdByUserId,
+        ecosystem: input.ecosystem,
+        mode: input.mode,
+        providerLabel: input.providerLabel,
+        fallbackReason: input.fallbackReason,
+        summarySnapshot: input.summarySnapshot,
+        results: storedResults,
+        createdAt: toIso(session.created_at)
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async loadResultsForSessions(
+    sessionIds: string[]
+  ): Promise<Map<string, RecommendationItemDto[]>> {
+    const map = new Map<string, RecommendationItemDto[]>();
+    if (sessionIds.length === 0) return map;
+
+    const rowsRes = await this.pool.query<{
+      id: string;
+      session_id: string;
+      rank: number;
+      title: string;
+      cuisine: string;
+      category: string;
+      dietary_tags: string[];
+      estimated_budget: string;
+      overall_score: string;
+      members_satisfied: number;
+      total_members: number;
+      budget_score: string;
+      dietary_score: string;
+      preference_score: string;
+      fairness_score: string;
+      reasons: string[];
+      compromises: string[];
+      excluded_allergens: string[];
+      hard_constraints_passed: boolean;
+    }>(
+      `
+      SELECT *
+      FROM recommendation_results
+      WHERE session_id = ANY($1::uuid[])
+      ORDER BY rank ASC
+      `,
+      [sessionIds]
+    );
+
+    for (const row of rowsRes.rows) {
+      const list = map.get(row.session_id) ?? [];
+      list.push({
+        id: row.id,
+        rank: row.rank,
+        title: row.title,
+        cuisine: row.cuisine,
+        category: row.category,
+        dietaryTags: row.dietary_tags ?? [],
+        estimatedBudgetPerPerson: Number(row.estimated_budget),
+        overallCompatibilityScore: Number(row.overall_score),
+        membersSatisfiedCount: row.members_satisfied,
+        totalMembersEvaluated: row.total_members,
+        budgetCompatibilityScore: Number(row.budget_score),
+        dietaryCompatibilityScore: Number(row.dietary_score),
+        preferenceCompatibilityScore: Number(row.preference_score),
+        fairnessScore: Number(row.fairness_score),
+        reasons: row.reasons ?? [],
+        compromises: row.compromises ?? [],
+        excludedAllergens: row.excluded_allergens ?? [],
+        hardConstraintsPassed: row.hard_constraints_passed
+      });
+      map.set(row.session_id, list);
+    }
+    return map;
+  }
+
+  public async listRecommendationSessions(groupId: string): Promise<RecommendationSessionDto[]> {
+    const sessionsRes = await this.pool.query<{
+      id: string;
+      group_id: string;
+      created_by_user_id: string;
+      ecosystem: RecommendationEcosystem;
+      generation_mode: RecommendationGenerationMode;
+      provider_label: string;
+      fallback_reason: string | null;
+      summary_snapshot: GroupPreferenceSummaryDto;
+      created_at: Date;
+    }>(
+      `
+      SELECT *
+      FROM recommendation_sessions
+      WHERE group_id = $1
+      ORDER BY created_at DESC
+      LIMIT 15
+      `,
+      [groupId]
+    );
+
+    const resultsMap = await this.loadResultsForSessions(
+      sessionsRes.rows.map((row) => row.id)
+    );
+
+    return sessionsRes.rows.map((row) => ({
+      id: row.id,
+      groupId: row.group_id,
+      createdByUserId: row.created_by_user_id,
+      ecosystem: row.ecosystem,
+      mode: row.generation_mode,
+      providerLabel: row.provider_label,
+      fallbackReason: row.fallback_reason,
+      summarySnapshot: row.summary_snapshot,
+      results: resultsMap.get(row.id) ?? [],
+      createdAt: toIso(row.created_at)
+    }));
+  }
+
+  public async getRecommendationSession(
+    groupId: string,
+    sessionId: string
+  ): Promise<RecommendationSessionDto | null> {
+    const res = await this.pool.query<{
+      id: string;
+      group_id: string;
+      created_by_user_id: string;
+      ecosystem: RecommendationEcosystem;
+      generation_mode: RecommendationGenerationMode;
+      provider_label: string;
+      fallback_reason: string | null;
+      summary_snapshot: GroupPreferenceSummaryDto;
+      created_at: Date;
+    }>(
+      `
+      SELECT *
+      FROM recommendation_sessions
+      WHERE id = $1 AND group_id = $2
+      LIMIT 1
+      `,
+      [sessionId, groupId]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+
+    const resultsMap = await this.loadResultsForSessions([row.id]);
+    return {
+      id: row.id,
+      groupId: row.group_id,
+      createdByUserId: row.created_by_user_id,
+      ecosystem: row.ecosystem,
+      mode: row.generation_mode,
+      providerLabel: row.provider_label,
+      fallbackReason: row.fallback_reason,
+      summarySnapshot: row.summary_snapshot,
+      results: resultsMap.get(row.id) ?? [],
+      createdAt: toIso(row.created_at)
+    };
+  }
+
+  public async createVotingSession(input: CreateVotingSessionInput): Promise<VotingSessionDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const sessionRes = await client.query<{ id: string }>(
+        `
+        INSERT INTO voting_sessions (
+          group_id,
+          created_by_user_id,
+          title,
+          description,
+          ecosystem,
+          closes_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING id
+        `,
+        [
+          input.groupId,
+          input.createdByUserId,
+          input.title,
+          input.description,
+          input.ecosystem,
+          input.closesAt
+        ]
+      );
+      const votingSessionId = sessionRes.rows[0].id;
+
+      for (let i = 0; i < input.options.length; i += 1) {
+        const opt = input.options[i];
+        await client.query(
+          `
+          INSERT INTO voting_options (
+            voting_session_id,
+            recommendation_result_id,
+            title,
+            description,
+            sort_order
+          )
+          VALUES ($1, $2, $3, $4, $5)
+          `,
+          [
+            votingSessionId,
+            opt.recommendationResultId ?? null,
+            opt.title,
+            opt.description ?? '',
+            i
+          ]
+        );
+      }
+
+      await client.query('COMMIT');
+      const loaded = await this.getVotingSession(
+        input.groupId,
+        votingSessionId,
+        input.createdByUserId
+      );
+      if (!loaded) {
+        throw new AppError('Failed to load created voting session.', 500, 'VOTING_LOAD_FAILED');
+      }
+      return loaded;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async hydrateVotingSessions(
+    groupId: string,
+    viewerUserId: string,
+    sessions: Array<{
+      id: string;
+      group_id: string;
+      created_by_user_id: string;
+      title: string;
+      description: string;
+      ecosystem: RecommendationEcosystem;
+      status: VotingSessionStatus;
+      closes_at: Date | null;
+      closed_at: Date | null;
+      created_at: Date;
+    }>
+  ): Promise<VotingSessionDto[]> {
+    if (sessions.length === 0) return [];
+
+    const sessionIds = sessions.map((s) => s.id);
+    const eligibleRes = await this.pool.query<{ total: string }>(
+      'SELECT count(*)::text AS total FROM group_memberships WHERE group_id = $1',
+      [groupId]
+    );
+    const eligibleVotersCount = Number(eligibleRes.rows[0]?.total ?? 0);
+
+    const optionsRes = await this.pool.query<{
+      id: string;
+      voting_session_id: string;
+      recommendation_result_id: string | null;
+      title: string;
+      description: string;
+      sort_order: number;
+      vote_count: string;
+    }>(
+      `
+      SELECT
+        vo.id,
+        vo.voting_session_id,
+        vo.recommendation_result_id,
+        vo.title,
+        vo.description,
+        vo.sort_order,
+        count(vv.id)::text AS vote_count
+      FROM voting_options vo
+      LEFT JOIN voting_votes vv ON vv.option_id = vo.id
+      WHERE vo.voting_session_id = ANY($1::uuid[])
+      GROUP BY vo.id
+      ORDER BY vo.sort_order ASC
+      `,
+      [sessionIds]
+    );
+
+    const myVotesRes = await this.pool.query<{
+      voting_session_id: string;
+      option_id: string;
+    }>(
+      `
+      SELECT voting_session_id, option_id
+      FROM voting_votes
+      WHERE voting_session_id = ANY($1::uuid[]) AND user_id = $2
+      `,
+      [sessionIds, viewerUserId]
+    );
+    const myVoteMap = new Map(
+      myVotesRes.rows.map((v) => [v.voting_session_id, v.option_id])
+    );
+
+    const optionsBySession = new Map<
+      string,
+      Array<{
+        id: string;
+        votingSessionId: string;
+        recommendationResultId: string | null;
+        title: string;
+        description: string;
+        sortOrder: number;
+        voteCount: number;
+      }>
+    >();
+
+    for (const row of optionsRes.rows) {
+      const list = optionsBySession.get(row.voting_session_id) ?? [];
+      list.push({
+        id: row.id,
+        votingSessionId: row.voting_session_id,
+        recommendationResultId: row.recommendation_result_id,
+        title: row.title,
+        description: row.description,
+        sortOrder: row.sort_order,
+        voteCount: Number(row.vote_count)
+      });
+      optionsBySession.set(row.voting_session_id, list);
+    }
+
+    return sessions.map((s) => {
+      const rawOptions = optionsBySession.get(s.id) ?? [];
+      const totalVotes = rawOptions.reduce((sum, opt) => sum + opt.voteCount, 0);
+      const options: VotingOptionDto[] = rawOptions.map((opt) => ({
+        ...opt,
+        voteShare: totalVotes > 0 ? Math.round((opt.voteCount / totalVotes) * 100) : 0
+      }));
+      const isExpired = Boolean(s.closes_at && s.closes_at.getTime() <= Date.now());
+      const effectiveStatus: VotingSessionStatus =
+        s.status === 'CLOSED' || isExpired ? 'CLOSED' : 'OPEN';
+
+      return {
+        id: s.id,
+        groupId: s.group_id,
+        createdByUserId: s.created_by_user_id,
+        title: s.title,
+        description: s.description,
+        ecosystem: s.ecosystem,
+        status: effectiveStatus,
+        singleChoice: true,
+        closesAt: s.closes_at ? toIso(s.closes_at) : null,
+        closedAt: s.closed_at ? toIso(s.closed_at) : null,
+        isExpired,
+        totalVotes,
+        eligibleVotersCount,
+        userVotedOptionId: myVoteMap.get(s.id) ?? null,
+        winningOptionIds: computeWinningOptionIds(effectiveStatus, isExpired, options),
+        options,
+        createdAt: toIso(s.created_at)
+      };
+    });
+  }
+
+  public async listVotingSessions(
+    groupId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto[]> {
+    const res = await this.pool.query<{
+      id: string;
+      group_id: string;
+      created_by_user_id: string;
+      title: string;
+      description: string;
+      ecosystem: RecommendationEcosystem;
+      status: VotingSessionStatus;
+      closes_at: Date | null;
+      closed_at: Date | null;
+      created_at: Date;
+    }>(
+      `
+      SELECT *
+      FROM voting_sessions
+      WHERE group_id = $1
+      ORDER BY created_at DESC
+      LIMIT 20
+      `,
+      [groupId]
+    );
+
+    return this.hydrateVotingSessions(groupId, viewerUserId, res.rows);
+  }
+
+  public async getVotingSession(
+    groupId: string,
+    votingSessionId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto | null> {
+    const res = await this.pool.query<{
+      id: string;
+      group_id: string;
+      created_by_user_id: string;
+      title: string;
+      description: string;
+      ecosystem: RecommendationEcosystem;
+      status: VotingSessionStatus;
+      closes_at: Date | null;
+      closed_at: Date | null;
+      created_at: Date;
+    }>(
+      `
+      SELECT *
+      FROM voting_sessions
+      WHERE id = $1 AND group_id = $2
+      LIMIT 1
+      `,
+      [votingSessionId, groupId]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+
+    const hydrated = await this.hydrateVotingSessions(groupId, viewerUserId, [row]);
+    return hydrated[0] ?? null;
+  }
+
+  public async castVote(
+    groupId: string,
+    votingSessionId: string,
+    userId: string,
+    optionId: string
+  ): Promise<VotingSessionDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const sessionRes = await client.query<{
+        id: string;
+        status: VotingSessionStatus;
+        closes_at: Date | null;
+      }>(
+        `
+        SELECT id, status, closes_at
+        FROM voting_sessions
+        WHERE id = $1 AND group_id = $2
+        FOR UPDATE
+        `,
+        [votingSessionId, groupId]
+      );
+
+      const session = sessionRes.rows[0];
+      if (!session) {
+        throw new AppError('Voting session not found.', 404, 'VOTING_SESSION_NOT_FOUND');
+      }
+
+      if (
+        session.status === 'CLOSED' ||
+        (session.closes_at && session.closes_at.getTime() <= Date.now())
+      ) {
+        throw new AppError('This voting session is closed.', 400, 'VOTING_SESSION_CLOSED');
+      }
+
+      const optionRes = await client.query(
+        'SELECT 1 FROM voting_options WHERE id = $1 AND voting_session_id = $2',
+        [optionId, votingSessionId]
+      );
+      if ((optionRes.rowCount ?? 0) === 0) {
+        throw new AppError(
+          'Selected option does not belong to this voting session.',
+          400,
+          'INVALID_VOTING_OPTION'
+        );
+      }
+
+      await client.query(
+        `
+        INSERT INTO voting_votes (voting_session_id, option_id, user_id)
+        VALUES ($1, $2, $3)
+        `,
+        [votingSessionId, optionId, userId]
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const pgCode = (error as { code?: string }).code;
+      if (pgCode === '23505') {
+        throw new AppError(
+          'You have already voted in this session.',
+          409,
+          'DUPLICATE_VOTE'
+        );
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getVotingSession(groupId, votingSessionId, userId);
+    if (!updated) {
+      throw new AppError('Voting session not found.', 404, 'VOTING_SESSION_NOT_FOUND');
+    }
+    return updated;
+  }
+
+  public async closeVotingSession(
+    groupId: string,
+    votingSessionId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto | null> {
+    const res = await this.pool.query(
+      `
+      UPDATE voting_sessions
+      SET status = 'CLOSED', closed_at = COALESCE(closed_at, now())
+      WHERE id = $1 AND group_id = $2
+      RETURNING id
+      `,
+      [votingSessionId, groupId]
+    );
+
+    if ((res.rowCount ?? 0) === 0) return null;
+    return this.getVotingSession(groupId, votingSessionId, viewerUserId);
   }
 }

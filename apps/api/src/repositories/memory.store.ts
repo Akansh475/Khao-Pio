@@ -4,20 +4,32 @@ import type {
   GroupDetailDto,
   GroupInvitationDto,
   GroupMemberDto,
+  GroupPreferenceSummaryDto,
   GroupRole,
   GroupSummaryDto,
-  InvitationPreviewDto
+  InvitationPreviewDto,
+  MemberGroupPreferenceDto,
+  RecommendationEcosystem,
+  RecommendationSessionDto,
+  UpdateMemberPreferencePayload,
+  VotingOptionDto,
+  VotingSessionDto,
+  VotingSessionStatus
 } from '@squadchoice/shared';
 import { AppError } from '../utils/apiResponse.js';
-import type {
-  CreateGroupInput,
-  CreateInvitationInput,
-  CreateUserInput,
-  DataStore,
-  MembershipRecord,
-  StoredUserWithHash,
-  UpdateGroupInput,
-  UpdateProfileInput
+import {
+  inferDietaryStyleFromProfile,
+  type CreateGroupInput,
+  type CreateInvitationInput,
+  type CreateRecommendationSessionInput,
+  type CreateUserInput,
+  type CreateVotingSessionInput,
+  type DataStore,
+  type GroupPreferencesContext,
+  type MembershipRecord,
+  type StoredUserWithHash,
+  type UpdateGroupInput,
+  type UpdateProfileInput
 } from './types.js';
 
 interface MemoryGroup {
@@ -42,6 +54,37 @@ interface MemoryInvitation {
   createdAt: string;
 }
 
+interface MemoryStoredPreference {
+  groupId: string;
+  userId: string;
+  payload: UpdateMemberPreferencePayload;
+  updatedAt: string;
+}
+
+interface MemoryVotingOption {
+  id: string;
+  votingSessionId: string;
+  recommendationResultId: string | null;
+  title: string;
+  description: string;
+  sortOrder: number;
+}
+
+interface MemoryVotingSession {
+  id: string;
+  groupId: string;
+  createdByUserId: string;
+  title: string;
+  description: string;
+  ecosystem: RecommendationEcosystem;
+  status: VotingSessionStatus;
+  closesAt: string | null;
+  closedAt: string | null;
+  createdAt: string;
+  options: MemoryVotingOption[];
+  votes: Map<string, string>; // userId -> optionId
+}
+
 /**
  * In-memory DataStore intended exclusively for automated Vitest integration tests.
  * Never used in production or development runtime when DATABASE_URL is missing.
@@ -51,6 +94,10 @@ export class InMemoryTestStore implements DataStore {
   private readonly groups = new Map<string, MemoryGroup>();
   private readonly memberships = new Map<string, MembershipRecord>();
   private readonly invitations = new Map<string, MemoryInvitation>();
+  private readonly groupPreferences = new Map<string, MemoryStoredPreference>();
+  private readonly preferenceSummaries = new Map<string, GroupPreferenceSummaryDto>();
+  private readonly recommendationSessions = new Map<string, RecommendationSessionDto>();
+  private readonly votingSessions = new Map<string, MemoryVotingSession>();
 
   private membershipKey(groupId: string, userId: string): string {
     return `${groupId}:${userId}`;
@@ -306,6 +353,16 @@ export class InMemoryTestStore implements DataStore {
     for (const [id, inv] of this.invitations.entries()) {
       if (inv.groupId === groupId) this.invitations.delete(id);
     }
+    for (const [key, pref] of this.groupPreferences.entries()) {
+      if (pref.groupId === groupId) this.groupPreferences.delete(key);
+    }
+    this.preferenceSummaries.delete(groupId);
+    for (const [id, rec] of this.recommendationSessions.entries()) {
+      if (rec.groupId === groupId) this.recommendationSessions.delete(id);
+    }
+    for (const [id, voteSession] of this.votingSessions.entries()) {
+      if (voteSession.groupId === groupId) this.votingSessions.delete(id);
+    }
   }
 
   public async createInvitation(input: CreateInvitationInput): Promise<GroupInvitationDto> {
@@ -443,6 +500,7 @@ export class InMemoryTestStore implements DataStore {
     const membership = this.memberships.get(key);
     if (!membership || membership.role !== 'MEMBER') return false;
     this.memberships.delete(key);
+    this.groupPreferences.delete(key);
     return true;
   }
 
@@ -470,6 +528,292 @@ export class InMemoryTestStore implements DataStore {
     }
 
     this.memberships.delete(key);
+    this.groupPreferences.delete(key);
     return { left: true, groupDeleted: false };
+  }
+
+  // ==========================================
+  // Part 3: SquadAI Preferences, Recommendations & Voting
+  // ==========================================
+
+  public async getGroupPreferencesContext(
+    groupId: string
+  ): Promise<GroupPreferencesContext | null> {
+    const group = this.groups.get(groupId);
+    if (!group) return null;
+
+    const groupMemberships = Array.from(this.memberships.values())
+      .filter((m) => m.groupId === groupId)
+      .sort((a, b) => {
+        if (a.role !== b.role) return a.role === 'HOST' ? -1 : 1;
+        return a.joinedAt.localeCompare(b.joinedAt);
+      });
+
+    const members: MemberGroupPreferenceDto[] = groupMemberships.map((m) => {
+      const user = this.users.get(m.userId)!;
+      const stored = this.groupPreferences.get(this.membershipKey(groupId, m.userId));
+      if (stored) {
+        return {
+          groupId,
+          userId: m.userId,
+          fullName: user.profile.fullName,
+          avatarUrl: user.profile.avatarUrl,
+          role: m.role,
+          ...stored.payload,
+          hasCustomGroupPreferences: true,
+          updatedAt: stored.updatedAt
+        };
+      }
+
+      const profileDietary = user.profile.dietaryPreferences;
+      return {
+        groupId,
+        userId: m.userId,
+        fullName: user.profile.fullName,
+        avatarUrl: user.profile.avatarUrl,
+        role: m.role,
+        preferredCuisines: [...user.profile.favouriteCuisines],
+        dietaryStyle: inferDietaryStyleFromProfile(profileDietary),
+        dietaryRestrictions: profileDietary.filter(
+          (d) =>
+            !['vegan', 'vegetarian', 'pescatarian', 'eggetarian', 'omnivore'].includes(
+              d.toLowerCase()
+            )
+        ),
+        foodAllergies: [...user.profile.foodRestrictions],
+        maxIndividualBudget: user.profile.foodBudget,
+        preferredFoodCategories: [],
+        dislikedIngredients: [],
+        ambiencePreferences: [],
+        additionalNotes: '',
+        hasCustomGroupPreferences: false,
+        updatedAt: user.profile.updatedAt
+      };
+    });
+
+    return {
+      groupId: group.id,
+      groupName: group.name,
+      maxBudgetPerPerson: group.maxBudgetPerPerson,
+      members
+    };
+  }
+
+  public async upsertMemberGroupPreference(
+    groupId: string,
+    userId: string,
+    input: UpdateMemberPreferencePayload
+  ): Promise<MemberGroupPreferenceDto | null> {
+    const key = this.membershipKey(groupId, userId);
+    if (!this.memberships.has(key)) return null;
+
+    this.groupPreferences.set(key, {
+      groupId,
+      userId,
+      payload: {
+        ...input,
+        preferredCuisines: [...input.preferredCuisines],
+        dietaryRestrictions: [...input.dietaryRestrictions],
+        foodAllergies: [...input.foodAllergies],
+        preferredFoodCategories: [...input.preferredFoodCategories],
+        dislikedIngredients: [...input.dislikedIngredients],
+        ambiencePreferences: [...input.ambiencePreferences]
+      },
+      updatedAt: new Date().toISOString()
+    });
+
+    const ctx = await this.getGroupPreferencesContext(groupId);
+    return ctx?.members.find((m) => m.userId === userId) ?? null;
+  }
+
+  public async saveGroupPreferenceSummary(summary: GroupPreferenceSummaryDto): Promise<void> {
+    this.preferenceSummaries.set(summary.groupId, summary);
+  }
+
+  public async createRecommendationSession(
+    input: CreateRecommendationSessionInput
+  ): Promise<RecommendationSessionDto> {
+    const session: RecommendationSessionDto = {
+      id: crypto.randomUUID(),
+      groupId: input.groupId,
+      createdByUserId: input.createdByUserId,
+      ecosystem: input.ecosystem,
+      mode: input.mode,
+      providerLabel: input.providerLabel,
+      fallbackReason: input.fallbackReason,
+      summarySnapshot: input.summarySnapshot,
+      results: input.results.map((r) => ({ ...r })),
+      createdAt: new Date().toISOString()
+    };
+    this.recommendationSessions.set(session.id, session);
+    return session;
+  }
+
+  public async listRecommendationSessions(groupId: string): Promise<RecommendationSessionDto[]> {
+    return Array.from(this.recommendationSessions.values())
+      .filter((s) => s.groupId === groupId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  public async getRecommendationSession(
+    groupId: string,
+    sessionId: string
+  ): Promise<RecommendationSessionDto | null> {
+    const found = this.recommendationSessions.get(sessionId);
+    if (!found || found.groupId !== groupId) return null;
+    return found;
+  }
+
+  private toVotingSessionDto(
+    session: MemoryVotingSession,
+    viewerUserId: string
+  ): VotingSessionDto {
+    const eligibleVotersCount = Array.from(this.memberships.values()).filter(
+      (m) => m.groupId === session.groupId
+    ).length;
+
+    const counts = new Map<string, number>();
+    for (const optionId of session.votes.values()) {
+      counts.set(optionId, (counts.get(optionId) ?? 0) + 1);
+    }
+
+    const totalVotes = session.votes.size;
+    const options: VotingOptionDto[] = session.options
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((opt) => {
+        const voteCount = counts.get(opt.id) ?? 0;
+        return {
+          ...opt,
+          voteCount,
+          voteShare: totalVotes > 0 ? Math.round((voteCount / totalVotes) * 100) : 0
+        };
+      });
+
+    const isExpired = Boolean(
+      session.closesAt && new Date(session.closesAt).getTime() <= Date.now()
+    );
+    const status: VotingSessionStatus =
+      session.status === 'CLOSED' || isExpired ? 'CLOSED' : 'OPEN';
+
+    const maxVotes = options.reduce((max, o) => Math.max(max, o.voteCount), 0);
+    const winningOptionIds =
+      status === 'CLOSED' && maxVotes > 0
+        ? options.filter((o) => o.voteCount === maxVotes).map((o) => o.id)
+        : [];
+
+    return {
+      id: session.id,
+      groupId: session.groupId,
+      createdByUserId: session.createdByUserId,
+      title: session.title,
+      description: session.description,
+      ecosystem: session.ecosystem,
+      status,
+      singleChoice: true,
+      closesAt: session.closesAt,
+      closedAt: session.closedAt,
+      isExpired,
+      totalVotes,
+      eligibleVotersCount,
+      userVotedOptionId: session.votes.get(viewerUserId) ?? null,
+      winningOptionIds,
+      options,
+      createdAt: session.createdAt
+    };
+  }
+
+  public async createVotingSession(input: CreateVotingSessionInput): Promise<VotingSessionDto> {
+    const id = crypto.randomUUID();
+    const session: MemoryVotingSession = {
+      id,
+      groupId: input.groupId,
+      createdByUserId: input.createdByUserId,
+      title: input.title,
+      description: input.description,
+      ecosystem: input.ecosystem,
+      status: 'OPEN',
+      closesAt: input.closesAt,
+      closedAt: null,
+      createdAt: new Date().toISOString(),
+      options: input.options.map((opt, idx) => ({
+        id: crypto.randomUUID(),
+        votingSessionId: id,
+        recommendationResultId: opt.recommendationResultId ?? null,
+        title: opt.title,
+        description: opt.description ?? '',
+        sortOrder: idx
+      })),
+      votes: new Map()
+    };
+
+    this.votingSessions.set(id, session);
+    return this.toVotingSessionDto(session, input.createdByUserId);
+  }
+
+  public async listVotingSessions(
+    groupId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto[]> {
+    return Array.from(this.votingSessions.values())
+      .filter((s) => s.groupId === groupId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((s) => this.toVotingSessionDto(s, viewerUserId));
+  }
+
+  public async getVotingSession(
+    groupId: string,
+    votingSessionId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto | null> {
+    const session = this.votingSessions.get(votingSessionId);
+    if (!session || session.groupId !== groupId) return null;
+    return this.toVotingSessionDto(session, viewerUserId);
+  }
+
+  public async castVote(
+    groupId: string,
+    votingSessionId: string,
+    userId: string,
+    optionId: string
+  ): Promise<VotingSessionDto> {
+    const session = this.votingSessions.get(votingSessionId);
+    if (!session || session.groupId !== groupId) {
+      throw new AppError('Voting session not found.', 404, 'VOTING_SESSION_NOT_FOUND');
+    }
+
+    const isExpired = Boolean(
+      session.closesAt && new Date(session.closesAt).getTime() <= Date.now()
+    );
+    if (session.status === 'CLOSED' || isExpired) {
+      throw new AppError('This voting session is closed.', 400, 'VOTING_SESSION_CLOSED');
+    }
+
+    if (!session.options.some((o) => o.id === optionId)) {
+      throw new AppError(
+        'Selected option does not belong to this voting session.',
+        400,
+        'INVALID_VOTING_OPTION'
+      );
+    }
+
+    if (session.votes.has(userId)) {
+      throw new AppError('You have already voted in this session.', 409, 'DUPLICATE_VOTE');
+    }
+
+    session.votes.set(userId, optionId);
+    return this.toVotingSessionDto(session, userId);
+  }
+
+  public async closeVotingSession(
+    groupId: string,
+    votingSessionId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto | null> {
+    const session = this.votingSessions.get(votingSessionId);
+    if (!session || session.groupId !== groupId) return null;
+    session.status = 'CLOSED';
+    session.closedAt = session.closedAt ?? new Date().toISOString();
+    return this.toVotingSessionDto(session, viewerUserId);
   }
 }

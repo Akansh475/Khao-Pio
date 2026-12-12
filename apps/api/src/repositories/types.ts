@@ -1,11 +1,21 @@
 import type {
   AuthUserDto,
+  CreateVotingOptionInput,
+  DietaryStyle,
   GroupDetailDto,
   GroupInvitationDto,
+  GroupPreferenceSummaryDto,
   GroupRole,
   GroupSummaryDto,
   InvitationPreviewDto,
-  UserProfileDto
+  MemberGroupPreferenceDto,
+  RecommendationEcosystem,
+  RecommendationGenerationMode,
+  RecommendationItemDto,
+  RecommendationSessionDto,
+  UpdateMemberPreferencePayload,
+  UserProfileDto,
+  VotingSessionDto
 } from '@squadchoice/shared';
 
 export interface StoredUserWithHash {
@@ -65,6 +75,34 @@ export interface MembershipRecord {
   joinedAt: string;
 }
 
+export interface GroupPreferencesContext {
+  groupId: string;
+  groupName: string;
+  maxBudgetPerPerson: number;
+  members: MemberGroupPreferenceDto[];
+}
+
+export interface CreateRecommendationSessionInput {
+  groupId: string;
+  createdByUserId: string;
+  ecosystem: RecommendationEcosystem;
+  mode: RecommendationGenerationMode;
+  providerLabel: string;
+  fallbackReason: string | null;
+  summarySnapshot: GroupPreferenceSummaryDto;
+  results: RecommendationItemDto[];
+}
+
+export interface CreateVotingSessionInput {
+  groupId: string;
+  createdByUserId: string;
+  title: string;
+  description: string;
+  ecosystem: RecommendationEcosystem;
+  closesAt: string | null;
+  options: CreateVotingOptionInput[];
+}
+
 export interface DataStore {
   findUserByEmail(email: string): Promise<StoredUserWithHash | null>;
   findUserById(userId: string): Promise<AuthUserDto | null>;
@@ -91,4 +129,50 @@ export interface DataStore {
     groupId: string,
     userId: string
   ): Promise<{ left: boolean; groupDeleted: boolean }>;
+
+  // Part 3: SquadAI Preferences, Recommendations & Voting
+  getGroupPreferencesContext(groupId: string): Promise<GroupPreferencesContext | null>;
+  upsertMemberGroupPreference(
+    groupId: string,
+    userId: string,
+    input: UpdateMemberPreferencePayload
+  ): Promise<MemberGroupPreferenceDto | null>;
+  saveGroupPreferenceSummary(summary: GroupPreferenceSummaryDto): Promise<void>;
+
+  createRecommendationSession(
+    input: CreateRecommendationSessionInput
+  ): Promise<RecommendationSessionDto>;
+  listRecommendationSessions(groupId: string): Promise<RecommendationSessionDto[]>;
+  getRecommendationSession(
+    groupId: string,
+    sessionId: string
+  ): Promise<RecommendationSessionDto | null>;
+
+  createVotingSession(input: CreateVotingSessionInput): Promise<VotingSessionDto>;
+  listVotingSessions(groupId: string, viewerUserId: string): Promise<VotingSessionDto[]>;
+  getVotingSession(
+    groupId: string,
+    votingSessionId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto | null>;
+  castVote(
+    groupId: string,
+    votingSessionId: string,
+    userId: string,
+    optionId: string
+  ): Promise<VotingSessionDto>;
+  closeVotingSession(
+    groupId: string,
+    votingSessionId: string,
+    viewerUserId: string
+  ): Promise<VotingSessionDto | null>;
+}
+
+export function inferDietaryStyleFromProfile(dietaryPreferences: string[]): DietaryStyle {
+  const lower = dietaryPreferences.map((d) => d.trim().toLowerCase());
+  if (lower.includes('vegan')) return 'vegan';
+  if (lower.includes('vegetarian')) return 'vegetarian';
+  if (lower.includes('eggetarian')) return 'eggetarian';
+  if (lower.includes('pescatarian')) return 'pescatarian';
+  return 'omnivore';
 }
