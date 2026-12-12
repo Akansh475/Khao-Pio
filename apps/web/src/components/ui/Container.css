@@ -1,0 +1,12 @@
+@layer components {
+  .sc-container {
+    width: 100%;
+    max-inline-size: var(--container-max);
+    margin-inline: auto;
+    padding-inline: clamp(1rem, 3vw, 2rem);
+  }
+
+  .sc-container--narrow {
+    max-inline-size: 54rem;
+  }
+}

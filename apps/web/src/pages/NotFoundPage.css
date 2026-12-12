@@ -1,0 +1,17 @@
+@layer components {
+  .sc-not-found {
+    padding-block: clamp(4rem, 10vw, 7rem);
+    text-align: center;
+  }
+
+  .sc-not-found__card {
+    align-items: center;
+    gap: var(--space-4);
+    max-inline-size: 32rem;
+    margin-inline: auto;
+  }
+
+  .sc-not-found__desc {
+    color: var(--text-secondary);
+  }
+}

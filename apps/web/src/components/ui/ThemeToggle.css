@@ -1,0 +1,23 @@
+@layer components {
+  .sc-theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface);
+    color: var(--text-secondary);
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+
+  .sc-theme-toggle:hover {
+    background-color: var(--bg-surface-muted);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+}

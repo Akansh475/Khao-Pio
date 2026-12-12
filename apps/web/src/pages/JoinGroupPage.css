@@ -1,0 +1,27 @@
+@layer components {
+  .sc-join-page {
+    padding-block: clamp(3rem, 7vw, 5.5rem);
+  }
+
+  .sc-join-card {
+    gap: var(--space-5);
+  }
+
+  .sc-join-preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-surface-muted);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .sc-join-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+}

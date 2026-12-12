@@ -1,0 +1,28 @@
+{
+  "name": "squadchoice",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SquadChoice — Good food. Better decisions. Together.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n SHARED,API,WEB -c cyan,green,magenta \"npm run dev -w @squadchoice/shared\" \"npm run dev -w @squadchoice/api\" \"npm run dev -w @squadchoice/web\"",
+    "dev:api": "npm run build -w @squadchoice/shared && npm run dev -w @squadchoice/api",
+    "dev:web": "npm run build -w @squadchoice/shared && npm run dev -w @squadchoice/web",
+    "build": "npm run build -w @squadchoice/shared && npm run build -w @squadchoice/api && npm run build -w @squadchoice/web",
+    "db:migrate": "npm run build -w @squadchoice/shared && npm run db:migrate -w @squadchoice/api",
+    "typecheck": "npm run build -w @squadchoice/shared && npm run typecheck -w @squadchoice/api && npm run typecheck -w @squadchoice/web",
+    "test": "npm run build -w @squadchoice/shared && npm run test -w @squadchoice/api && npm run test -w @squadchoice/web",
+    "lint": "npm run lint -w @squadchoice/api && npm run lint -w @squadchoice/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

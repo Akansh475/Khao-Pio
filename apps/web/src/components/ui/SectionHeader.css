@@ -1,0 +1,21 @@
+@layer components {
+  .sc-section-header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    max-inline-size: 42rem;
+    margin-block-end: var(--space-10);
+  }
+
+  .sc-section-header--center {
+    margin-inline: auto;
+    text-align: center;
+    align-items: center;
+  }
+
+  .sc-section-header__description {
+    color: var(--text-secondary);
+    font-size: var(--text-lg);
+    max-inline-size: 62ch;
+  }
+}

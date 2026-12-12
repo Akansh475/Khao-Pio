@@ -1,0 +1,45 @@
+@layer components {
+  .sc-avatar {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-display);
+    font-weight: 700;
+    color: var(--sc-white);
+    overflow: hidden;
+    user-select: none;
+    border: 2px solid var(--bg-surface);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .sc-avatar--sm {
+    inline-size: 2rem;
+    block-size: 2rem;
+    font-size: var(--text-xs);
+  }
+
+  .sc-avatar--md {
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    font-size: var(--text-sm);
+  }
+
+  .sc-avatar--lg {
+    inline-size: 3.5rem;
+    block-size: 3.5rem;
+    font-size: var(--text-lg);
+  }
+
+  .sc-avatar--xl {
+    inline-size: 4.75rem;
+    block-size: 4.75rem;
+    font-size: var(--text-xl);
+  }
+
+  .sc-avatar__img {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+  }
+}

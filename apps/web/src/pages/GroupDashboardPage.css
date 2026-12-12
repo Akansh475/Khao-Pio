@@ -1,0 +1,197 @@
+@layer components {
+  .sc-dashboard {
+    padding-block: clamp(2rem, 5vw, 4rem);
+  }
+
+  .sc-dashboard__top-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-block-end: var(--space-5);
+  }
+
+  .sc-dashboard__hero-card {
+    gap: var(--space-5);
+    margin-block-end: var(--space-6);
+  }
+
+  .sc-dashboard__title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+
+  .sc-dashboard__stats {
+    display: grid;
+    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    padding-block-start: var(--space-4);
+    border-block-start: 1px solid var(--border-subtle);
+  }
+
+  .sc-stat-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-surface-muted);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .sc-stat-box__label {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .sc-stat-box__value {
+    font-family: var(--font-display);
+    font-size: var(--text-xl);
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .sc-avatar-stack {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .sc-avatar-stack > .sc-avatar:not(:first-child) {
+    margin-inline-start: -0.5rem;
+  }
+
+  .sc-dashboard__grid {
+    display: grid;
+    gap: var(--space-6);
+    grid-template-columns: 1fr;
+    margin-block-end: var(--space-8);
+  }
+
+  .sc-invite-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-surface-muted);
+    border: 1px dashed var(--border-strong);
+  }
+
+  .sc-invite-code {
+    font-family: var(--font-mono);
+    font-size: var(--text-lg);
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--text-primary);
+  }
+
+  .sc-invite-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .sc-invite-history {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-block-start: var(--space-3);
+  }
+
+  .sc-invite-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+    padding-inline: var(--space-3);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-surface-muted);
+    font-size: var(--text-xs);
+  }
+
+  .sc-members-grid {
+    display: grid;
+    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  }
+
+  .sc-member-card {
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
+
+  .sc-member-card__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .sc-member-card__identity {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .sc-member-card__prefs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--border-subtle);
+  }
+
+  .sc-pref-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .sc-pref-group__label {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .sc-pref-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .sc-pref-pill {
+    display: inline-flex;
+    align-items: center;
+    padding-block: 0.15rem;
+    padding-inline: 0.55rem;
+    border-radius: var(--radius-pill);
+    background-color: var(--bg-surface-muted);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .sc-pref-pill--restriction {
+    background-color: var(--accent-coral-bg);
+    color: var(--accent-coral);
+    border-color: transparent;
+  }
+
+  @media (min-width: 56rem) {
+    .sc-dashboard__grid {
+      grid-template-columns: 1.05fr 0.95fr;
+    }
+  }
+}

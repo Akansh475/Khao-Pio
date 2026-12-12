@@ -1,0 +1,15 @@
+@layer components {
+  .sc-shell {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 100dvh;
+  }
+
+  .sc-shell__main {
+    flex: 1;
+  }
+
+  .sc-shell__main:focus {
+    outline: none;
+  }
+}

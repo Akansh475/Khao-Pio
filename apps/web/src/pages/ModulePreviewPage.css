@@ -1,0 +1,53 @@
+@layer components {
+  .sc-module-page {
+    padding-block: clamp(2.5rem, 5vw, 4.5rem);
+  }
+
+  .sc-module-page__header {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    margin-block-end: var(--space-8);
+  }
+
+  .sc-module-page__lead {
+    font-size: var(--text-lg);
+    color: var(--text-secondary);
+    max-inline-size: 58ch;
+  }
+
+  .sc-module-page__grid {
+    display: grid;
+    gap: var(--space-6);
+    grid-template-columns: 1fr;
+  }
+
+  .sc-module-page__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin-block-start: var(--space-4);
+  }
+
+  .sc-module-page__list-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
+
+  .sc-module-page__siblings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block-start: var(--space-4);
+  }
+
+  @media (min-width: 48rem) {
+    .sc-module-page__grid {
+      grid-template-columns: 1.2fr 0.8fr;
+    }
+  }
+}

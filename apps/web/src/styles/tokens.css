@@ -1,0 +1,175 @@
+@layer theme {
+  :root {
+    color-scheme: light dark;
+
+    /* Tier 1: Literal Palette Tokens */
+    --sc-stone-50: #faf8f5;
+    --sc-stone-100: #f3efe9;
+    --sc-stone-200: #e5dfd5;
+    --sc-stone-300: #d1c9bc;
+    --sc-stone-500: #78716c;
+    --sc-stone-600: #57534e;
+    --sc-stone-800: #292524;
+    --sc-stone-900: #1c1917;
+    --sc-stone-950: #12100e;
+
+    --sc-white: #ffffff;
+
+    --sc-coral-500: #e85d35;
+    --sc-coral-600: #cf4a24;
+    --sc-coral-soft-light: #fff0eb;
+    --sc-coral-soft-dark: #381e16;
+
+    --sc-amber-500: #d97706;
+    --sc-amber-400: #f59e0b;
+    --sc-amber-soft-light: #fef6e7;
+    --sc-amber-soft-dark: #342611;
+
+    --sc-sage-600: #15803d;
+    --sc-sage-400: #34d399;
+    --sc-sage-soft-light: #eafaf0;
+    --sc-sage-soft-dark: #112e22;
+
+    --sc-cobalt-600: #2563eb;
+    --sc-cobalt-400: #60a5fa;
+    --sc-cobalt-soft-light: #edf4ff;
+    --sc-cobalt-soft-dark: #14243d;
+
+    /* Tier 2: Semantic Design Tokens (Light default) */
+    --bg-canvas: var(--sc-stone-50);
+    --bg-surface: var(--sc-white);
+    --bg-surface-muted: var(--sc-stone-100);
+    --bg-surface-elevated: var(--sc-white);
+
+    --text-primary: var(--sc-stone-900);
+    --text-secondary: var(--sc-stone-600);
+    --text-muted: var(--sc-stone-500);
+    --text-on-accent: var(--sc-white);
+
+    --border-subtle: var(--sc-stone-200);
+    --border-strong: var(--sc-stone-300);
+
+    --accent-primary: var(--sc-coral-500);
+    --accent-primary-hover: var(--sc-coral-600);
+    --accent-coral: var(--sc-coral-500);
+    --accent-coral-bg: var(--sc-coral-soft-light);
+    --accent-amber: var(--sc-amber-500);
+    --accent-amber-bg: var(--sc-amber-soft-light);
+    --accent-sage: var(--sc-sage-600);
+    --accent-sage-bg: var(--sc-sage-soft-light);
+    --accent-cobalt: var(--sc-cobalt-600);
+    --accent-cobalt-bg: var(--sc-cobalt-soft-light);
+
+    /* Typography */
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --text-h2: clamp(1.625rem, 1.2rem + 1.8vw, 2.375rem);
+    --text-h1: clamp(2.125rem, 1.4rem + 3vw, 3.625rem);
+
+    /* Spacing & Layout */
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.25rem;
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+    --space-10: 2.5rem;
+    --space-12: 3rem;
+    --space-16: 4rem;
+    --space-20: 5rem;
+
+    --container-max: 72rem;
+    --radius-sm: 0.5rem;
+    --radius-md: 0.875rem;
+    --radius-lg: 1.25rem;
+    --radius-pill: 9999px;
+
+    /* Elevation & Motion */
+    --shadow-sm: 0 1px 2px rgb(28 25 23 / 0.06);
+    --shadow-md: 0 10px 30px -12px rgb(28 25 23 / 0.12);
+    --shadow-lg: 0 22px 48px -18px rgb(28 25 23 / 0.16);
+    --focus-ring: 0 0 0 3px color-mix(in oklab, var(--accent-primary) 30%, transparent);
+    --transition-fast: 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --bg-canvas: var(--sc-stone-950);
+      --bg-surface: #1b1815;
+      --bg-surface-muted: #24201c;
+      --bg-surface-elevated: #221e1a;
+
+      --text-primary: #f5f2ed;
+      --text-secondary: #c5beb4;
+      --text-muted: #9c9489;
+
+      --border-subtle: #312c27;
+      --border-strong: #463f38;
+
+      --accent-primary: #ff734a;
+      --accent-primary-hover: #ff8662;
+      --accent-coral: #ff734a;
+      --accent-coral-bg: var(--sc-coral-soft-dark);
+      --accent-amber: var(--sc-amber-400);
+      --accent-amber-bg: var(--sc-amber-soft-dark);
+      --accent-sage: var(--sc-sage-400);
+      --accent-sage-bg: var(--sc-sage-soft-dark);
+      --accent-cobalt: var(--sc-cobalt-400);
+      --accent-cobalt-bg: var(--sc-cobalt-soft-dark);
+
+      --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+      --shadow-md: 0 12px 32px -12px rgb(0 0 0 / 0.55);
+      --shadow-lg: 0 24px 48px -16px rgb(0 0 0 / 0.65);
+    }
+  }
+
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --bg-canvas: var(--sc-stone-950);
+    --bg-surface: #1b1815;
+    --bg-surface-muted: #24201c;
+    --bg-surface-elevated: #221e1a;
+
+    --text-primary: #f5f2ed;
+    --text-secondary: #c5beb4;
+    --text-muted: #9c9489;
+
+    --border-subtle: #312c27;
+    --border-strong: #463f38;
+
+    --accent-primary: #ff734a;
+    --accent-primary-hover: #ff8662;
+    --accent-coral: #ff734a;
+    --accent-coral-bg: var(--sc-coral-soft-dark);
+    --accent-amber: var(--sc-amber-400);
+    --accent-amber-bg: var(--sc-amber-soft-dark);
+    --accent-sage: var(--sc-sage-400);
+    --accent-sage-bg: var(--sc-sage-soft-dark);
+    --accent-cobalt: var(--sc-cobalt-400);
+    --accent-cobalt-bg: var(--sc-cobalt-soft-dark);
+
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+    --shadow-md: 0 12px 32px -12px rgb(0 0 0 / 0.55);
+    --shadow-lg: 0 24px 48px -16px rgb(0 0 0 / 0.65);
+  }
+
+  :root[data-theme='light'] {
+    color-scheme: light;
+  }
+
+  @media (forced-colors: active) {
+    :root {
+      --border-subtle: CanvasText;
+      --border-strong: Highlight;
+      --accent-primary: LinkText;
+    }
+  }
+}
