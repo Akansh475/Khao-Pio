@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import type {
   AuthUserDto,
+  DiningHandoffStatus,
+  DiningPlanDto,
+  DiningPlanStatus,
+  DiningShortlistItemDto,
   GroupDetailDto,
   GroupInvitationDto,
   GroupMemberDto,
@@ -10,7 +14,11 @@ import type {
   InvitationPreviewDto,
   MemberGroupPreferenceDto,
   RecommendationEcosystem,
+  RecommendationGenerationMode,
   RecommendationSessionDto,
+  RestaurantDto,
+  RestaurantProviderMetaDto,
+  UpdateDiningPlanPayload,
   UpdateMemberPreferencePayload,
   VotingOptionDto,
   VotingSessionDto,
@@ -18,7 +26,9 @@ import type {
 } from '@squadchoice/shared';
 import { AppError } from '../utils/apiResponse.js';
 import {
+  deriveDiningVotingState,
   inferDietaryStyleFromProfile,
+  type CreateDiningPlanInput,
   type CreateGroupInput,
   type CreateInvitationInput,
   type CreateRecommendationSessionInput,
@@ -26,7 +36,10 @@ import {
   type CreateVotingSessionInput,
   type DataStore,
   type GroupPreferencesContext,
+  type LinkDiningVotingSessionInput,
   type MembershipRecord,
+  type RecordDiningHandoffInput,
+  type SaveDiningShortlistInput,
   type StoredUserWithHash,
   type UpdateGroupInput,
   type UpdateProfileInput
@@ -85,6 +98,37 @@ interface MemoryVotingSession {
   votes: Map<string, string>; // userId -> optionId
 }
 
+interface MemoryDiningPlan {
+  id: string;
+  groupId: string;
+  createdByUserId: string;
+  title: string;
+  diningDate: string;
+  preferredTime: string;
+  locationArea: string;
+  partySize: number;
+  maxBudgetPerPerson: number;
+  effectiveBudgetCapPerPerson: number;
+  maxDistanceKm: number;
+  occasion: string;
+  additionalRequirements: string;
+  status: DiningPlanStatus;
+  recommendationSessionId: string | null;
+  votingSessionId: string | null;
+  selectedShortlistItemId: string | null;
+  handoffStatus: DiningHandoffStatus;
+  handoffExternalUrl: string | null;
+  handoffOpenedAt: string | null;
+  handoffNotes: string;
+  aiMode: RecommendationGenerationMode | null;
+  aiProviderLabel: string | null;
+  aiFallbackReason: string | null;
+  providerMeta: RestaurantProviderMetaDto | null;
+  shortlist: DiningShortlistItemDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 /**
  * In-memory DataStore intended exclusively for automated Vitest integration tests.
  * Never used in production or development runtime when DATABASE_URL is missing.
@@ -98,6 +142,8 @@ export class InMemoryTestStore implements DataStore {
   private readonly preferenceSummaries = new Map<string, GroupPreferenceSummaryDto>();
   private readonly recommendationSessions = new Map<string, RecommendationSessionDto>();
   private readonly votingSessions = new Map<string, MemoryVotingSession>();
+  private readonly restaurantCache = new Map<string, RestaurantDto>();
+  private readonly diningPlans = new Map<string, MemoryDiningPlan>();
 
   private membershipKey(groupId: string, userId: string): string {
     return `${groupId}:${userId}`;
@@ -815,5 +861,276 @@ export class InMemoryTestStore implements DataStore {
     session.status = 'CLOSED';
     session.closedAt = session.closedAt ?? new Date().toISOString();
     return this.toVotingSessionDto(session, viewerUserId);
+  }
+
+  // ==========================================
+  // Part 4: SquadDine Restaurant Cache, Dining Plans & Shortlists
+  // ==========================================
+
+  public async upsertCachedRestaurants(restaurants: RestaurantDto[]): Promise<void> {
+    for (const r of restaurants) {
+      this.restaurantCache.set(r.id, { ...r });
+    }
+  }
+
+  public async getCachedRestaurantById(restaurantId: string): Promise<RestaurantDto | null> {
+    const found = this.restaurantCache.get(restaurantId);
+    return found ? { ...found } : null;
+  }
+
+  private toDiningPlanDto(plan: MemoryDiningPlan, viewerUserId: string): DiningPlanDto {
+    const group = this.groups.get(plan.groupId);
+    const votingSessionObj = plan.votingSessionId
+      ? this.votingSessions.get(plan.votingSessionId) ?? null
+      : null;
+    const votingSession = votingSessionObj
+      ? this.toVotingSessionDto(votingSessionObj, viewerUserId)
+      : null;
+
+    const recSession = plan.recommendationSessionId
+      ? this.recommendationSessions.get(plan.recommendationSessionId) ?? null
+      : null;
+    const preferenceSummary =
+      recSession?.summarySnapshot ?? this.preferenceSummaries.get(plan.groupId) ?? null;
+
+    const derived = deriveDiningVotingState({
+      shortlist: plan.shortlist,
+      votingSession,
+      selectedShortlistItemId: plan.selectedShortlistItemId,
+      status: plan.status
+    });
+
+    if (derived.selectedShortlistItemId && !plan.selectedShortlistItemId) {
+      plan.selectedShortlistItemId = derived.selectedShortlistItemId;
+      plan.status = derived.status;
+    }
+
+    return {
+      id: plan.id,
+      groupId: plan.groupId,
+      groupName: group?.name ?? 'Squad',
+      createdByUserId: plan.createdByUserId,
+      title: plan.title,
+      diningDate: plan.diningDate,
+      preferredTime: plan.preferredTime,
+      locationArea: plan.locationArea,
+      partySize: plan.partySize,
+      maxBudgetPerPerson: plan.maxBudgetPerPerson,
+      effectiveBudgetCapPerPerson: plan.effectiveBudgetCapPerPerson,
+      maxDistanceKm: plan.maxDistanceKm,
+      occasion: plan.occasion,
+      additionalRequirements: plan.additionalRequirements,
+      status: derived.status,
+      recommendationSessionId: plan.recommendationSessionId,
+      votingSessionId: plan.votingSessionId,
+      votingSession,
+      votingOutcome: derived.votingOutcome,
+      tiedShortlistItemIds: derived.tiedShortlistItemIds,
+      selectedShortlistItemId: derived.selectedShortlistItemId,
+      selectedItem: derived.selectedItem,
+      handoffStatus: plan.handoffStatus,
+      handoffExternalUrl: plan.handoffExternalUrl,
+      handoffOpenedAt: plan.handoffOpenedAt,
+      handoffNotes: plan.handoffNotes,
+      shortlist: plan.shortlist.map((item) => ({ ...item })),
+      preferenceSummary,
+      aiMode: plan.aiMode,
+      aiProviderLabel: plan.aiProviderLabel,
+      aiFallbackReason: plan.aiFallbackReason,
+      providerMeta: plan.providerMeta,
+      createdAt: plan.createdAt,
+      updatedAt: plan.updatedAt
+    };
+  }
+
+  public async createDiningPlan(input: CreateDiningPlanInput): Promise<DiningPlanDto> {
+    const now = new Date().toISOString();
+    const plan: MemoryDiningPlan = {
+      id: crypto.randomUUID(),
+      groupId: input.groupId,
+      createdByUserId: input.createdByUserId,
+      title: input.title,
+      diningDate: input.diningDate,
+      preferredTime: input.preferredTime,
+      locationArea: input.locationArea,
+      partySize: input.partySize,
+      maxBudgetPerPerson: input.maxBudgetPerPerson,
+      effectiveBudgetCapPerPerson: input.effectiveBudgetCapPerPerson,
+      maxDistanceKm: input.maxDistanceKm,
+      occasion: input.occasion,
+      additionalRequirements: input.additionalRequirements,
+      status: 'DRAFT',
+      recommendationSessionId: null,
+      votingSessionId: null,
+      selectedShortlistItemId: null,
+      handoffStatus: 'NOT_STARTED',
+      handoffExternalUrl: null,
+      handoffOpenedAt: null,
+      handoffNotes: '',
+      aiMode: null,
+      aiProviderLabel: null,
+      aiFallbackReason: null,
+      providerMeta: null,
+      shortlist: [],
+      createdAt: now,
+      updatedAt: now
+    };
+    this.diningPlans.set(plan.id, plan);
+    return this.toDiningPlanDto(plan, input.createdByUserId);
+  }
+
+  public async listDiningPlansForGroup(
+    groupId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto[]> {
+    return Array.from(this.diningPlans.values())
+      .filter((p) => p.groupId === groupId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((p) => this.toDiningPlanDto(p, viewerUserId));
+  }
+
+  public async listDiningPlansForUser(userId: string): Promise<DiningPlanDto[]> {
+    const userGroupIds = new Set(
+      Array.from(this.memberships.values())
+        .filter((m) => m.userId === userId)
+        .map((m) => m.groupId)
+    );
+    return Array.from(this.diningPlans.values())
+      .filter((p) => userGroupIds.has(p.groupId))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((p) => this.toDiningPlanDto(p, userId));
+  }
+
+  public async getDiningPlan(
+    groupId: string,
+    planId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null> {
+    const plan = this.diningPlans.get(planId);
+    if (!plan || plan.groupId !== groupId) return null;
+    return this.toDiningPlanDto(plan, viewerUserId);
+  }
+
+  public async updateDiningPlan(
+    groupId: string,
+    planId: string,
+    input: UpdateDiningPlanPayload,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null> {
+    const plan = this.diningPlans.get(planId);
+    if (!plan || plan.groupId !== groupId) return null;
+
+    if (input.title !== undefined) plan.title = input.title;
+    if (input.diningDate !== undefined) plan.diningDate = input.diningDate;
+    if (input.preferredTime !== undefined) plan.preferredTime = input.preferredTime;
+    if (input.locationArea !== undefined) plan.locationArea = input.locationArea;
+    if (input.partySize !== undefined) plan.partySize = input.partySize;
+    if (input.maxBudgetPerPerson !== undefined) plan.maxBudgetPerPerson = input.maxBudgetPerPerson;
+    if (input.maxDistanceKm !== undefined) plan.maxDistanceKm = input.maxDistanceKm;
+    if (input.occasion !== undefined) plan.occasion = input.occasion;
+    if (input.additionalRequirements !== undefined) {
+      plan.additionalRequirements = input.additionalRequirements;
+    }
+    plan.updatedAt = new Date().toISOString();
+    return this.toDiningPlanDto(plan, viewerUserId);
+  }
+
+  public async saveDiningShortlist(input: SaveDiningShortlistInput): Promise<DiningPlanDto | null> {
+    const plan = this.diningPlans.get(input.planId);
+    if (!plan || plan.groupId !== input.groupId) return null;
+
+    const now = new Date().toISOString();
+    plan.recommendationSessionId = input.recommendationSessionId;
+    plan.effectiveBudgetCapPerPerson = input.effectiveBudgetCapPerPerson;
+    plan.aiMode = input.aiMode;
+    plan.aiProviderLabel = input.aiProviderLabel;
+    plan.aiFallbackReason = input.aiFallbackReason;
+    plan.providerMeta = input.providerMeta;
+    plan.votingSessionId = null;
+    plan.selectedShortlistItemId = null;
+    plan.handoffStatus = 'NOT_STARTED';
+    plan.handoffExternalUrl = null;
+    plan.handoffOpenedAt = null;
+    plan.handoffNotes = '';
+    plan.status = input.items.length > 0 ? 'SHORTLISTED' : 'DRAFT';
+    plan.shortlist = input.items.map((item) => ({
+      id: crypto.randomUUID(),
+      diningPlanId: plan.id,
+      restaurantId: item.restaurantId,
+      votingOptionId: null,
+      rank: item.rank,
+      restaurant: { ...item.restaurant },
+      costEstimate: { ...item.costEstimate },
+      overallCompatibilityScore: item.overallCompatibilityScore,
+      fairnessScore: item.fairnessScore,
+      budgetCompatibilityScore: item.budgetCompatibilityScore,
+      dietaryCompatibilityScore: item.dietaryCompatibilityScore,
+      preferenceCompatibilityScore: item.preferenceCompatibilityScore,
+      membersSatisfiedCount: item.membersSatisfiedCount,
+      totalMembersEvaluated: item.totalMembersEvaluated,
+      reasons: [...item.reasons],
+      compromises: [...item.compromises],
+      excludedAllergens: [...item.excludedAllergens],
+      hardConstraintsPassed: item.hardConstraintsPassed,
+      createdAt: now
+    }));
+    plan.updatedAt = now;
+    return this.toDiningPlanDto(plan, input.viewerUserId);
+  }
+
+  public async linkDiningVotingSession(
+    input: LinkDiningVotingSessionInput
+  ): Promise<DiningPlanDto | null> {
+    const plan = this.diningPlans.get(input.planId);
+    if (!plan || plan.groupId !== input.groupId) return null;
+
+    const linkMap = new Map(input.optionLinks.map((l) => [l.shortlistItemId, l.votingOptionId]));
+    for (const item of plan.shortlist) {
+      item.votingOptionId = linkMap.get(item.id) ?? null;
+    }
+    plan.votingSessionId = input.votingSessionId;
+    plan.selectedShortlistItemId = null;
+    plan.status = 'VOTING';
+    plan.updatedAt = new Date().toISOString();
+    return this.toDiningPlanDto(plan, input.viewerUserId);
+  }
+
+  public async selectDiningPlanWinner(
+    groupId: string,
+    planId: string,
+    shortlistItemId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null> {
+    const plan = this.diningPlans.get(planId);
+    if (!plan || plan.groupId !== groupId) return null;
+
+    const matched = plan.shortlist.find((item) => item.id === shortlistItemId);
+    if (!matched) {
+      throw new AppError(
+        'Selected restaurant is not part of this dining plan shortlist.',
+        400,
+        'INVALID_SHORTLIST_SELECTION'
+      );
+    }
+
+    plan.selectedShortlistItemId = matched.id;
+    plan.status = 'RESTAURANT_SELECTED';
+    plan.updatedAt = new Date().toISOString();
+    return this.toDiningPlanDto(plan, viewerUserId);
+  }
+
+  public async recordDiningPlanHandoff(
+    input: RecordDiningHandoffInput
+  ): Promise<DiningPlanDto | null> {
+    const plan = this.diningPlans.get(input.planId);
+    if (!plan || plan.groupId !== input.groupId) return null;
+
+    plan.handoffStatus = input.handoffStatus;
+    plan.handoffExternalUrl = input.externalUrl;
+    plan.handoffOpenedAt = new Date().toISOString();
+    plan.handoffNotes = input.notes;
+    plan.status = 'HANDOFF_INITIATED';
+    plan.updatedAt = new Date().toISOString();
+    return this.toDiningPlanDto(plan, input.viewerUserId);
   }
 }

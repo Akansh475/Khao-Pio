@@ -2,6 +2,12 @@ import type {
   AuthUserDto,
   CreateVotingOptionInput,
   DietaryStyle,
+  DiningCostEstimateDto,
+  DiningHandoffStatus,
+  DiningPlanDto,
+  DiningPlanStatus,
+  DiningShortlistItemDto,
+  DiningVotingOutcome,
   GroupDetailDto,
   GroupInvitationDto,
   GroupPreferenceSummaryDto,
@@ -13,6 +19,9 @@ import type {
   RecommendationGenerationMode,
   RecommendationItemDto,
   RecommendationSessionDto,
+  RestaurantDto,
+  RestaurantProviderMetaDto,
+  UpdateDiningPlanPayload,
   UpdateMemberPreferencePayload,
   UserProfileDto,
   VotingSessionDto
@@ -103,6 +112,69 @@ export interface CreateVotingSessionInput {
   options: CreateVotingOptionInput[];
 }
 
+export interface CreateDiningPlanInput {
+  groupId: string;
+  createdByUserId: string;
+  title: string;
+  diningDate: string;
+  preferredTime: string;
+  locationArea: string;
+  partySize: number;
+  maxBudgetPerPerson: number;
+  effectiveBudgetCapPerPerson: number;
+  maxDistanceKm: number;
+  occasion: string;
+  additionalRequirements: string;
+}
+
+export interface SaveDiningShortlistItemInput {
+  restaurantId: string;
+  rank: number;
+  restaurant: RestaurantDto;
+  costEstimate: DiningCostEstimateDto;
+  overallCompatibilityScore: number;
+  fairnessScore: number;
+  budgetCompatibilityScore: number;
+  dietaryCompatibilityScore: number;
+  preferenceCompatibilityScore: number;
+  membersSatisfiedCount: number;
+  totalMembersEvaluated: number;
+  reasons: string[];
+  compromises: string[];
+  excludedAllergens: string[];
+  hardConstraintsPassed: boolean;
+}
+
+export interface SaveDiningShortlistInput {
+  groupId: string;
+  planId: string;
+  recommendationSessionId: string | null;
+  effectiveBudgetCapPerPerson: number;
+  aiMode: RecommendationGenerationMode;
+  aiProviderLabel: string;
+  aiFallbackReason: string | null;
+  providerMeta: RestaurantProviderMetaDto;
+  items: SaveDiningShortlistItemInput[];
+  viewerUserId: string;
+}
+
+export interface LinkDiningVotingSessionInput {
+  groupId: string;
+  planId: string;
+  votingSessionId: string;
+  optionLinks: Array<{ shortlistItemId: string; votingOptionId: string }>;
+  viewerUserId: string;
+}
+
+export interface RecordDiningHandoffInput {
+  groupId: string;
+  planId: string;
+  handoffStatus: DiningHandoffStatus;
+  externalUrl: string | null;
+  notes: string;
+  viewerUserId: string;
+}
+
 export interface DataStore {
   findUserByEmail(email: string): Promise<StoredUserWithHash | null>;
   findUserById(userId: string): Promise<AuthUserDto | null>;
@@ -166,6 +238,133 @@ export interface DataStore {
     votingSessionId: string,
     viewerUserId: string
   ): Promise<VotingSessionDto | null>;
+
+  // Part 4: SquadDine Restaurant Cache, Dining Plans & Shortlists
+  upsertCachedRestaurants(restaurants: RestaurantDto[]): Promise<void>;
+  getCachedRestaurantById(restaurantId: string): Promise<RestaurantDto | null>;
+
+  createDiningPlan(input: CreateDiningPlanInput): Promise<DiningPlanDto>;
+  listDiningPlansForGroup(groupId: string, viewerUserId: string): Promise<DiningPlanDto[]>;
+  listDiningPlansForUser(userId: string): Promise<DiningPlanDto[]>;
+  getDiningPlan(
+    groupId: string,
+    planId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null>;
+  updateDiningPlan(
+    groupId: string,
+    planId: string,
+    input: UpdateDiningPlanPayload,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null>;
+  saveDiningShortlist(input: SaveDiningShortlistInput): Promise<DiningPlanDto | null>;
+  linkDiningVotingSession(input: LinkDiningVotingSessionInput): Promise<DiningPlanDto | null>;
+  selectDiningPlanWinner(
+    groupId: string,
+    planId: string,
+    shortlistItemId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null>;
+  recordDiningPlanHandoff(input: RecordDiningHandoffInput): Promise<DiningPlanDto | null>;
+}
+
+export function deriveDiningVotingState(params: {
+  shortlist: DiningShortlistItemDto[];
+  votingSession: VotingSessionDto | null;
+  selectedShortlistItemId: string | null;
+  status: DiningPlanStatus;
+}): {
+  status: DiningPlanStatus;
+  selectedShortlistItemId: string | null;
+  selectedItem: DiningShortlistItemDto | null;
+  votingOutcome: DiningVotingOutcome;
+  tiedShortlistItemIds: string[];
+} {
+  const { shortlist, votingSession } = params;
+  let { selectedShortlistItemId, status } = params;
+
+  const existingSelected = selectedShortlistItemId
+    ? shortlist.find((item) => item.id === selectedShortlistItemId) ?? null
+    : null;
+
+  if (existingSelected) {
+    return {
+      status: status === 'HANDOFF_INITIATED' ? 'HANDOFF_INITIATED' : 'RESTAURANT_SELECTED',
+      selectedShortlistItemId: existingSelected.id,
+      selectedItem: existingSelected,
+      votingOutcome: 'WINNER_SELECTED',
+      tiedShortlistItemIds: []
+    };
+  }
+
+  if (!votingSession) {
+    return {
+      status,
+      selectedShortlistItemId: null,
+      selectedItem: null,
+      votingOutcome: 'NONE',
+      tiedShortlistItemIds: []
+    };
+  }
+
+  if (votingSession.status === 'OPEN') {
+    return {
+      status: status === 'DRAFT' ? 'VOTING' : status,
+      selectedShortlistItemId: null,
+      selectedItem: null,
+      votingOutcome: 'IN_PROGRESS',
+      tiedShortlistItemIds: []
+    };
+  }
+
+  if (votingSession.totalVotes === 0) {
+    return {
+      status,
+      selectedShortlistItemId: null,
+      selectedItem: null,
+      votingOutcome: 'NO_VOTES',
+      tiedShortlistItemIds: []
+    };
+  }
+
+  if (votingSession.winningOptionIds.length > 1) {
+    const winSet = new Set(votingSession.winningOptionIds);
+    const tiedIds = shortlist
+      .filter((item) => item.votingOptionId && winSet.has(item.votingOptionId))
+      .map((item) => item.id);
+
+    return {
+      status,
+      selectedShortlistItemId: null,
+      selectedItem: null,
+      votingOutcome: 'TIE',
+      tiedShortlistItemIds: tiedIds
+    };
+  }
+
+  if (votingSession.winningOptionIds.length === 1) {
+    const winOptId = votingSession.winningOptionIds[0];
+    const matched = shortlist.find((item) => item.votingOptionId === winOptId) ?? null;
+    if (matched) {
+      selectedShortlistItemId = matched.id;
+      status = status === 'HANDOFF_INITIATED' ? 'HANDOFF_INITIATED' : 'RESTAURANT_SELECTED';
+      return {
+        status,
+        selectedShortlistItemId,
+        selectedItem: matched,
+        votingOutcome: 'WINNER_SELECTED',
+        tiedShortlistItemIds: []
+      };
+    }
+  }
+
+  return {
+    status,
+    selectedShortlistItemId: null,
+    selectedItem: null,
+    votingOutcome: 'NONE',
+    tiedShortlistItemIds: []
+  };
 }
 
 export function inferDietaryStyleFromProfile(dietaryPreferences: string[]): DietaryStyle {

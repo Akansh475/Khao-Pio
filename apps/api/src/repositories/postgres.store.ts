@@ -2,6 +2,11 @@ import type pg from 'pg';
 import type {
   AuthUserDto,
   DietaryStyle,
+  DiningCostEstimateDto,
+  DiningHandoffStatus,
+  DiningPlanDto,
+  DiningPlanStatus,
+  DiningShortlistItemDto,
   GroupDetailDto,
   GroupInvitationDto,
   GroupMemberDto,
@@ -14,6 +19,9 @@ import type {
   RecommendationGenerationMode,
   RecommendationItemDto,
   RecommendationSessionDto,
+  RestaurantDto,
+  RestaurantProviderMetaDto,
+  UpdateDiningPlanPayload,
   UpdateMemberPreferencePayload,
   UserProfileDto,
   VotingOptionDto,
@@ -22,7 +30,9 @@ import type {
 } from '@squadchoice/shared';
 import { AppError } from '../utils/apiResponse.js';
 import {
+  deriveDiningVotingState,
   inferDietaryStyleFromProfile,
+  type CreateDiningPlanInput,
   type CreateGroupInput,
   type CreateInvitationInput,
   type CreateRecommendationSessionInput,
@@ -30,7 +40,10 @@ import {
   type CreateVotingSessionInput,
   type DataStore,
   type GroupPreferencesContext,
+  type LinkDiningVotingSessionInput,
   type MembershipRecord,
+  type RecordDiningHandoffInput,
+  type SaveDiningShortlistInput,
   type StoredUserWithHash,
   type UpdateGroupInput,
   type UpdateProfileInput
@@ -1671,5 +1684,648 @@ export class PostgresDataStore implements DataStore {
 
     if ((res.rowCount ?? 0) === 0) return null;
     return this.getVotingSession(groupId, votingSessionId, viewerUserId);
+  }
+
+  // ==========================================
+  // Part 4: SquadDine Restaurant Cache, Dining Plans & Shortlists
+  // ==========================================
+
+  public async upsertCachedRestaurants(restaurants: RestaurantDto[]): Promise<void> {
+    for (const r of restaurants) {
+      await this.pool.query(
+        `
+        INSERT INTO restaurant_cache (
+          id,
+          provider_id,
+          external_id,
+          is_demo_data,
+          name,
+          cuisine,
+          location_area,
+          price_tier,
+          estimated_price_per_person,
+          rating,
+          payload_json,
+          cached_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, now())
+        ON CONFLICT (id)
+        DO UPDATE SET
+          provider_id = EXCLUDED.provider_id,
+          external_id = EXCLUDED.external_id,
+          is_demo_data = EXCLUDED.is_demo_data,
+          name = EXCLUDED.name,
+          cuisine = EXCLUDED.cuisine,
+          location_area = EXCLUDED.location_area,
+          price_tier = EXCLUDED.price_tier,
+          estimated_price_per_person = EXCLUDED.estimated_price_per_person,
+          rating = EXCLUDED.rating,
+          payload_json = EXCLUDED.payload_json,
+          cached_at = now()
+        `,
+        [
+          r.id,
+          r.providerId,
+          r.externalId,
+          r.isDemoData,
+          r.name,
+          r.cuisine,
+          r.locationArea,
+          r.priceTier,
+          r.estimatedPricePerPerson,
+          r.rating,
+          JSON.stringify(r)
+        ]
+      );
+    }
+  }
+
+  public async getCachedRestaurantById(restaurantId: string): Promise<RestaurantDto | null> {
+    const res = await this.pool.query<{ payload_json: RestaurantDto }>(
+      'SELECT payload_json FROM restaurant_cache WHERE id = $1 LIMIT 1',
+      [restaurantId]
+    );
+    return res.rows[0]?.payload_json ?? null;
+  }
+
+  private async hydrateDiningPlans(
+    viewerUserId: string,
+    rows: Array<{
+      id: string;
+      group_id: string;
+      group_name: string;
+      created_by_user_id: string;
+      title: string;
+      dining_date: Date | string;
+      preferred_time: string;
+      location_area: string;
+      party_size: number;
+      max_budget_per_person: string | number;
+      effective_budget_cap: string | number;
+      max_distance_km: string | number;
+      occasion: string;
+      additional_requirements: string;
+      status: DiningPlanStatus;
+      recommendation_session_id: string | null;
+      voting_session_id: string | null;
+      selected_shortlist_item_id: string | null;
+      handoff_status: DiningHandoffStatus;
+      handoff_external_url: string | null;
+      handoff_opened_at: Date | string | null;
+      handoff_notes: string;
+      ai_mode: RecommendationGenerationMode | null;
+      ai_provider_label: string | null;
+      ai_fallback_reason: string | null;
+      provider_meta_json: RestaurantProviderMetaDto | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>
+  ): Promise<DiningPlanDto[]> {
+    if (rows.length === 0) return [];
+
+    const planIds = rows.map((r) => r.id);
+    const shortlistRes = await this.pool.query<{
+      id: string;
+      dining_plan_id: string;
+      restaurant_id: string;
+      voting_option_id: string | null;
+      rank: number;
+      restaurant_snapshot: RestaurantDto;
+      cost_estimate_json: DiningCostEstimateDto;
+      overall_score: string | number;
+      fairness_score: string | number;
+      budget_score: string | number;
+      dietary_score: string | number;
+      preference_score: string | number;
+      members_satisfied: number;
+      total_members: number;
+      reasons: string[];
+      compromises: string[];
+      excluded_allergens: string[];
+      hard_constraints_passed: boolean;
+      created_at: Date | string;
+    }>(
+      `
+      SELECT *
+      FROM dining_shortlist_items
+      WHERE dining_plan_id = ANY($1::uuid[])
+      ORDER BY rank ASC
+      `,
+      [planIds]
+    );
+
+    const shortlistByPlan = new Map<string, DiningShortlistItemDto[]>();
+    for (const s of shortlistRes.rows) {
+      const list = shortlistByPlan.get(s.dining_plan_id) ?? [];
+      list.push({
+        id: s.id,
+        diningPlanId: s.dining_plan_id,
+        restaurantId: s.restaurant_id,
+        votingOptionId: s.voting_option_id,
+        rank: s.rank,
+        restaurant: s.restaurant_snapshot,
+        costEstimate: s.cost_estimate_json,
+        overallCompatibilityScore: Number(s.overall_score),
+        fairnessScore: Number(s.fairness_score),
+        budgetCompatibilityScore: Number(s.budget_score),
+        dietaryCompatibilityScore: Number(s.dietary_score),
+        preferenceCompatibilityScore: Number(s.preference_score),
+        membersSatisfiedCount: s.members_satisfied,
+        totalMembersEvaluated: s.total_members,
+        reasons: s.reasons ?? [],
+        compromises: s.compromises ?? [],
+        excludedAllergens: s.excluded_allergens ?? [],
+        hardConstraintsPassed: s.hard_constraints_passed,
+        createdAt: toIso(s.created_at)
+      });
+      shortlistByPlan.set(s.dining_plan_id, list);
+    }
+
+    const recSessionIds = rows
+      .map((r) => r.recommendation_session_id)
+      .filter((id): id is string => Boolean(id));
+    const summaryByRecId = new Map<string, GroupPreferenceSummaryDto>();
+    if (recSessionIds.length > 0) {
+      const recRes = await this.pool.query<{
+        id: string;
+        summary_snapshot: GroupPreferenceSummaryDto;
+      }>(
+        'SELECT id, summary_snapshot FROM recommendation_sessions WHERE id = ANY($1::uuid[])',
+        [recSessionIds]
+      );
+      for (const r of recRes.rows) {
+        summaryByRecId.set(r.id, r.summary_snapshot);
+      }
+    }
+
+    const groupIds = Array.from(new Set(rows.map((r) => r.group_id)));
+    const summaryByGroupId = new Map<string, GroupPreferenceSummaryDto>();
+    if (groupIds.length > 0) {
+      const sumRes = await this.pool.query<{
+        group_id: string;
+        summary_json: GroupPreferenceSummaryDto;
+      }>(
+        'SELECT group_id, summary_json FROM group_preference_summaries WHERE group_id = ANY($1::uuid[])',
+        [groupIds]
+      );
+      for (const s of sumRes.rows) {
+        summaryByGroupId.set(s.group_id, s.summary_json);
+      }
+    }
+
+    const results: DiningPlanDto[] = [];
+    for (const row of rows) {
+      const shortlist = shortlistByPlan.get(row.id) ?? [];
+      const votingSession = row.voting_session_id
+        ? await this.getVotingSession(row.group_id, row.voting_session_id, viewerUserId)
+        : null;
+
+      const derived = deriveDiningVotingState({
+        shortlist,
+        votingSession,
+        selectedShortlistItemId: row.selected_shortlist_item_id,
+        status: row.status
+      });
+
+      if (derived.selectedShortlistItemId && !row.selected_shortlist_item_id) {
+        await this.pool.query(
+          `
+          UPDATE dining_plans
+          SET selected_shortlist_item_id = $2, status = $3, updated_at = now()
+          WHERE id = $1
+          `,
+          [row.id, derived.selectedShortlistItemId, derived.status]
+        );
+      }
+
+      const diningDate =
+        row.dining_date instanceof Date
+          ? row.dining_date.toISOString().slice(0, 10)
+          : String(row.dining_date).slice(0, 10);
+
+      const preferenceSummary =
+        (row.recommendation_session_id
+          ? summaryByRecId.get(row.recommendation_session_id)
+          : undefined) ??
+        summaryByGroupId.get(row.group_id) ??
+        null;
+
+      results.push({
+        id: row.id,
+        groupId: row.group_id,
+        groupName: row.group_name,
+        createdByUserId: row.created_by_user_id,
+        title: row.title,
+        diningDate,
+        preferredTime: row.preferred_time,
+        locationArea: row.location_area,
+        partySize: row.party_size,
+        maxBudgetPerPerson: Number(row.max_budget_per_person),
+        effectiveBudgetCapPerPerson: Number(row.effective_budget_cap),
+        maxDistanceKm: Number(row.max_distance_km),
+        occasion: row.occasion,
+        additionalRequirements: row.additional_requirements,
+        status: derived.status,
+        recommendationSessionId: row.recommendation_session_id,
+        votingSessionId: row.voting_session_id,
+        votingSession,
+        votingOutcome: derived.votingOutcome,
+        tiedShortlistItemIds: derived.tiedShortlistItemIds,
+        selectedShortlistItemId: derived.selectedShortlistItemId,
+        selectedItem: derived.selectedItem,
+        handoffStatus: row.handoff_status,
+        handoffExternalUrl: row.handoff_external_url,
+        handoffOpenedAt: row.handoff_opened_at ? toIso(row.handoff_opened_at) : null,
+        handoffNotes: row.handoff_notes,
+        shortlist,
+        preferenceSummary,
+        aiMode: row.ai_mode,
+        aiProviderLabel: row.ai_provider_label,
+        aiFallbackReason: row.ai_fallback_reason,
+        providerMeta: row.provider_meta_json,
+        createdAt: toIso(row.created_at),
+        updatedAt: toIso(row.updated_at)
+      });
+    }
+
+    return results;
+  }
+
+  public async createDiningPlan(input: CreateDiningPlanInput): Promise<DiningPlanDto> {
+    const res = await this.pool.query<{ id: string }>(
+      `
+      INSERT INTO dining_plans (
+        group_id,
+        created_by_user_id,
+        title,
+        dining_date,
+        preferred_time,
+        location_area,
+        party_size,
+        max_budget_per_person,
+        effective_budget_cap,
+        max_distance_km,
+        occasion,
+        additional_requirements
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      RETURNING id
+      `,
+      [
+        input.groupId,
+        input.createdByUserId,
+        input.title,
+        input.diningDate,
+        input.preferredTime,
+        input.locationArea,
+        input.partySize,
+        input.maxBudgetPerPerson,
+        input.effectiveBudgetCapPerPerson,
+        input.maxDistanceKm,
+        input.occasion,
+        input.additionalRequirements
+      ]
+    );
+    const created = await this.getDiningPlan(
+      input.groupId,
+      res.rows[0].id,
+      input.createdByUserId
+    );
+    if (!created) {
+      throw new AppError('Failed to load created dining plan.', 500, 'DINING_PLAN_LOAD_FAILED');
+    }
+    return created;
+  }
+
+  public async listDiningPlansForGroup(
+    groupId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto[]> {
+    const res = await this.pool.query(
+      `
+      SELECT dp.*, g.name AS group_name
+      FROM dining_plans dp
+      INNER JOIN groups g ON g.id = dp.group_id
+      WHERE dp.group_id = $1
+      ORDER BY dp.created_at DESC
+      LIMIT 30
+      `,
+      [groupId]
+    );
+    return this.hydrateDiningPlans(viewerUserId, res.rows);
+  }
+
+  public async listDiningPlansForUser(userId: string): Promise<DiningPlanDto[]> {
+    const res = await this.pool.query(
+      `
+      SELECT dp.*, g.name AS group_name
+      FROM dining_plans dp
+      INNER JOIN groups g ON g.id = dp.group_id
+      INNER JOIN group_memberships gm ON gm.group_id = dp.group_id AND gm.user_id = $1
+      ORDER BY dp.created_at DESC
+      LIMIT 30
+      `,
+      [userId]
+    );
+    return this.hydrateDiningPlans(userId, res.rows);
+  }
+
+  public async getDiningPlan(
+    groupId: string,
+    planId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null> {
+    const res = await this.pool.query(
+      `
+      SELECT dp.*, g.name AS group_name
+      FROM dining_plans dp
+      INNER JOIN groups g ON g.id = dp.group_id
+      WHERE dp.id = $1 AND dp.group_id = $2
+      LIMIT 1
+      `,
+      [planId, groupId]
+    );
+    if (res.rows.length === 0) return null;
+    const hydrated = await this.hydrateDiningPlans(viewerUserId, res.rows);
+    return hydrated[0] ?? null;
+  }
+
+  public async updateDiningPlan(
+    groupId: string,
+    planId: string,
+    input: UpdateDiningPlanPayload,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null> {
+    const fields: string[] = [];
+    const values: unknown[] = [planId, groupId];
+    let idx = 3;
+
+    if (input.title !== undefined) {
+      fields.push(`title = $${idx++}`);
+      values.push(input.title);
+    }
+    if (input.diningDate !== undefined) {
+      fields.push(`dining_date = $${idx++}`);
+      values.push(input.diningDate);
+    }
+    if (input.preferredTime !== undefined) {
+      fields.push(`preferred_time = $${idx++}`);
+      values.push(input.preferredTime);
+    }
+    if (input.locationArea !== undefined) {
+      fields.push(`location_area = $${idx++}`);
+      values.push(input.locationArea);
+    }
+    if (input.partySize !== undefined) {
+      fields.push(`party_size = $${idx++}`);
+      values.push(input.partySize);
+    }
+    if (input.maxBudgetPerPerson !== undefined) {
+      fields.push(`max_budget_per_person = $${idx++}`);
+      values.push(input.maxBudgetPerPerson);
+    }
+    if (input.maxDistanceKm !== undefined) {
+      fields.push(`max_distance_km = $${idx++}`);
+      values.push(input.maxDistanceKm);
+    }
+    if (input.occasion !== undefined) {
+      fields.push(`occasion = $${idx++}`);
+      values.push(input.occasion);
+    }
+    if (input.additionalRequirements !== undefined) {
+      fields.push(`additional_requirements = $${idx++}`);
+      values.push(input.additionalRequirements);
+    }
+
+    if (fields.length > 0) {
+      fields.push('updated_at = now()');
+      const res = await this.pool.query(
+        `UPDATE dining_plans SET ${fields.join(', ')} WHERE id = $1 AND group_id = $2 RETURNING id`,
+        values
+      );
+      if ((res.rowCount ?? 0) === 0) return null;
+    }
+
+    return this.getDiningPlan(groupId, planId, viewerUserId);
+  }
+
+  public async saveDiningShortlist(input: SaveDiningShortlistInput): Promise<DiningPlanDto | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const updateRes = await client.query(
+        `
+        UPDATE dining_plans
+        SET
+          recommendation_session_id = $3,
+          effective_budget_cap = $4,
+          ai_mode = $5,
+          ai_provider_label = $6,
+          ai_fallback_reason = $7,
+          provider_meta_json = $8::jsonb,
+          voting_session_id = NULL,
+          selected_shortlist_item_id = NULL,
+          handoff_status = 'NOT_STARTED',
+          handoff_external_url = NULL,
+          handoff_opened_at = NULL,
+          handoff_notes = '',
+          status = $9,
+          updated_at = now()
+        WHERE id = $1 AND group_id = $2
+        RETURNING id
+        `,
+        [
+          input.planId,
+          input.groupId,
+          input.recommendationSessionId,
+          input.effectiveBudgetCapPerPerson,
+          input.aiMode,
+          input.aiProviderLabel,
+          input.aiFallbackReason,
+          JSON.stringify(input.providerMeta),
+          input.items.length > 0 ? 'SHORTLISTED' : 'DRAFT'
+        ]
+      );
+
+      if ((updateRes.rowCount ?? 0) === 0) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      await client.query('DELETE FROM dining_shortlist_items WHERE dining_plan_id = $1', [
+        input.planId
+      ]);
+
+      for (const item of input.items) {
+        await client.query(
+          `
+          INSERT INTO dining_shortlist_items (
+            dining_plan_id,
+            restaurant_id,
+            rank,
+            restaurant_snapshot,
+            cost_estimate_json,
+            overall_score,
+            fairness_score,
+            budget_score,
+            dietary_score,
+            preference_score,
+            members_satisfied,
+            total_members,
+            reasons,
+            compromises,
+            excluded_allergens,
+            hard_constraints_passed
+          )
+          VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          `,
+          [
+            input.planId,
+            item.restaurantId,
+            item.rank,
+            JSON.stringify(item.restaurant),
+            JSON.stringify(item.costEstimate),
+            item.overallCompatibilityScore,
+            item.fairnessScore,
+            item.budgetCompatibilityScore,
+            item.dietaryCompatibilityScore,
+            item.preferenceCompatibilityScore,
+            item.membersSatisfiedCount,
+            item.totalMembersEvaluated,
+            item.reasons,
+            item.compromises,
+            item.excludedAllergens,
+            item.hardConstraintsPassed
+          ]
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return this.getDiningPlan(input.groupId, input.planId, input.viewerUserId);
+  }
+
+  public async linkDiningVotingSession(
+    input: LinkDiningVotingSessionInput
+  ): Promise<DiningPlanDto | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const updatePlan = await client.query(
+        `
+        UPDATE dining_plans
+        SET
+          voting_session_id = $3,
+          selected_shortlist_item_id = NULL,
+          status = 'VOTING',
+          updated_at = now()
+        WHERE id = $1 AND group_id = $2
+        RETURNING id
+        `,
+        [input.planId, input.groupId, input.votingSessionId]
+      );
+
+      if ((updatePlan.rowCount ?? 0) === 0) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      await client.query(
+        'UPDATE dining_shortlist_items SET voting_option_id = NULL WHERE dining_plan_id = $1',
+        [input.planId]
+      );
+
+      for (const link of input.optionLinks) {
+        await client.query(
+          `
+          UPDATE dining_shortlist_items
+          SET voting_option_id = $3
+          WHERE id = $1 AND dining_plan_id = $2
+          `,
+          [link.shortlistItemId, input.planId, link.votingOptionId]
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return this.getDiningPlan(input.groupId, input.planId, input.viewerUserId);
+  }
+
+  public async selectDiningPlanWinner(
+    groupId: string,
+    planId: string,
+    shortlistItemId: string,
+    viewerUserId: string
+  ): Promise<DiningPlanDto | null> {
+    const checkItem = await this.pool.query(
+      'SELECT 1 FROM dining_shortlist_items WHERE id = $1 AND dining_plan_id = $2',
+      [shortlistItemId, planId]
+    );
+    if ((checkItem.rowCount ?? 0) === 0) {
+      throw new AppError(
+        'Selected restaurant is not part of this dining plan shortlist.',
+        400,
+        'INVALID_SHORTLIST_SELECTION'
+      );
+    }
+
+    const res = await this.pool.query(
+      `
+      UPDATE dining_plans
+      SET
+        selected_shortlist_item_id = $3,
+        status = 'RESTAURANT_SELECTED',
+        updated_at = now()
+      WHERE id = $1 AND group_id = $2
+      RETURNING id
+      `,
+      [planId, groupId, shortlistItemId]
+    );
+    if ((res.rowCount ?? 0) === 0) return null;
+
+    return this.getDiningPlan(groupId, planId, viewerUserId);
+  }
+
+  public async recordDiningPlanHandoff(
+    input: RecordDiningHandoffInput
+  ): Promise<DiningPlanDto | null> {
+    const res = await this.pool.query(
+      `
+      UPDATE dining_plans
+      SET
+        handoff_status = $3,
+        handoff_external_url = $4,
+        handoff_opened_at = now(),
+        handoff_notes = $5,
+        status = 'HANDOFF_INITIATED',
+        updated_at = now()
+      WHERE id = $1 AND group_id = $2
+      RETURNING id
+      `,
+      [
+        input.planId,
+        input.groupId,
+        input.handoffStatus,
+        input.externalUrl,
+        input.notes
+      ]
+    );
+    if ((res.rowCount ?? 0) === 0) return null;
+
+    return this.getDiningPlan(input.groupId, input.planId, input.viewerUserId);
   }
 }
