@@ -42,16 +42,16 @@ cp .env.example .env
      ```env
      DATABASE_URL=postgresql://postgres:postgres@localhost:5432/squadchoice?schema=public
      ```
-   - Apply the SQL migrations (`001_part2_auth_and_groups.sql` and `002_part3_squadai_and_voting.sql`):
+   - Apply the SQL migrations (`001_part2_auth_and_groups.sql`, `002_part3_squadai_and_voting.sql`, and `003_part4_squaddine.sql`):
      ```sh
      npm run db:migrate
      ```
    *(If `DATABASE_URL` is left empty, `/api/v1/health` reports `database.state: "unconfigured"` and database-backed routes return `503 DATABASE_NOT_CONFIGURED` rather than simulating persistence.)*
 
-4. Optional SquadAI Provider Configuration (Backend-only):
+4. Optional SquadAI & SquadDine Provider Configuration (Backend-only):
 
-   - Set `AI_API_KEY` (and optionally `AI_MODEL`, `AI_BASE_URL`, `AI_TIMEOUT_MS`) in `.env` to enable OpenAI-compatible AI ranking.
-   - Leave `AI_API_KEY` empty to run on the deterministic fairness-aware constraint & scoring fallback engine.
+   - Set `AI_API_KEY` (and optionally `AI_MODEL`, `AI_BASE_URL`, `AI_TIMEOUT_MS`) in `.env` to enable OpenAI-compatible AI ranking. Leave `AI_API_KEY` empty to run on the deterministic fairness-aware constraint & scoring fallback engine.
+   - Leave `RESTAURANT_PROVIDER=demo` (default) for the clearly labelled demo restaurant catalog, or set `RESTAURANT_PROVIDER=external-rest` with `RESTAURANT_API_BASE_URL` and `RESTAURANT_API_KEY` to connect an external restaurant API through the backend.
 
 5. Run both frontend and backend in development mode:
 

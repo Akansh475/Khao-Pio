@@ -175,7 +175,7 @@ export function RestaurantDiscoveryPage() {
             </AlertBanner>
           ) : null}
 
-          <search>
+          <div role="search">
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
               <div className="sc-dine-filters">
                 <FormField
@@ -304,7 +304,7 @@ export function RestaurantDiscoveryPage() {
                 </div>
               </div>
             </form>
-          </search>
+          </div>
         </Card>
 
         {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}
