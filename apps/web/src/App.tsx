@@ -20,9 +20,16 @@ import { ModulePreviewPage } from './pages/ModulePreviewPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OrderCostCheckoutPage } from './pages/OrderCostCheckoutPage';
 import { OrderMenuPage } from './pages/OrderMenuPage';
+import { OrderPayPage } from './pages/OrderPayPage';
 import { OrderRestaurantDiscoveryPage } from './pages/OrderRestaurantDiscoveryPage';
 import { OrderSharedCartPage } from './pages/OrderSharedCartPage';
 import { OrderTrackingPage } from './pages/OrderTrackingPage';
+import { PaymentAllocationsPage } from './pages/PaymentAllocationsPage';
+import { PaymentCheckoutPage } from './pages/PaymentCheckoutPage';
+import { PaymentHistoryPage } from './pages/PaymentHistoryPage';
+import { PaymentRefundsPage } from './pages/PaymentRefundsPage';
+import { PaymentSessionHubPage } from './pages/PaymentSessionHubPage';
+import { PaymentStrategyPage } from './pages/PaymentStrategyPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RecommendationDetailPage } from './pages/RecommendationDetailPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -31,6 +38,7 @@ import { RestaurantDiscoveryPage } from './pages/RestaurantDiscoveryPage';
 import { SquadAiDashboardPage } from './pages/SquadAiDashboardPage';
 import { SquadDineDashboardPage } from './pages/SquadDineDashboardPage';
 import { SquadOrderDashboardPage } from './pages/SquadOrderDashboardPage';
+import { SquadPayDashboardPage } from './pages/SquadPayDashboardPage';
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -119,7 +127,10 @@ export function AppRoutes() {
               }
             />
             {SQUAD_MODULES.filter(
-              (mod) => mod.id !== 'squad-dine' && mod.id !== 'squad-order'
+              (mod) =>
+                mod.id !== 'squad-dine' &&
+                mod.id !== 'squad-order' &&
+                mod.id !== 'squad-pay'
             ).map((mod) => (
               <Route
                 key={mod.id}
@@ -127,6 +138,63 @@ export function AppRoutes() {
                 element={<ModulePreviewPage module={mod} />}
               />
             ))}
+            <Route path="/pay" element={<SquadPayDashboardPage />} />
+            <Route
+              path="/pay/orders/:orderId"
+              element={
+                <ProtectedRoute>
+                  <OrderPayPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/pay/sessions/:sessionId"
+              element={
+                <ProtectedRoute>
+                  <PaymentSessionHubPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/pay/sessions/:sessionId/split"
+              element={
+                <ProtectedRoute>
+                  <PaymentStrategyPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/pay/sessions/:sessionId/allocations"
+              element={
+                <ProtectedRoute>
+                  <PaymentAllocationsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/pay/sessions/:sessionId/checkout"
+              element={
+                <ProtectedRoute>
+                  <PaymentCheckoutPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/pay/sessions/:sessionId/history"
+              element={
+                <ProtectedRoute>
+                  <PaymentHistoryPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/pay/sessions/:sessionId/refunds"
+              element={
+                <ProtectedRoute>
+                  <PaymentRefundsPage />
+                </ProtectedRoute>
+              }
+            />
 
             <Route
               path="/login"

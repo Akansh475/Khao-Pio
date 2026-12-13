@@ -178,10 +178,15 @@ export function OrderCostCheckoutPage() {
               ) : null}
 
               {order.status === 'PLACED' || order.status === 'COMPLETED' ? (
-                <Button to={`/order/${order.id}/tracking`} variant="primary">
-                  <Truck size={15} aria-hidden="true" />
-                  Go to Delivery Tracking
-                </Button>
+                <>
+                  <Button to={`/pay/orders/${order.id}`} variant="secondary">
+                    Proceed to SquadPay (Demo Split)
+                  </Button>
+                  <Button to={`/order/${order.id}/tracking`} variant="primary">
+                    <Truck size={15} aria-hidden="true" />
+                    Go to Delivery Tracking
+                  </Button>
+                </>
               ) : null}
             </div>
           </Card>
