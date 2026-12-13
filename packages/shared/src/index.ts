@@ -1070,5 +1070,276 @@ export interface UpdateOrderStatusPayload {
   reason?: string;
 }
 
+// ==========================================
+// Part 6: SquadPay Payment Orchestration, Ledger & Simulated Checkout
+// ==========================================
+
+export type PaymentSplitStrategy = 'HOST_PAYS' | 'EQUAL_SPLIT' | 'ITEM_WISE';
+
+export type PaymentSessionStatus =
+  | 'CREATED'
+  | 'ALLOCATED'
+  | 'AWAITING_PAYMENT'
+  | 'PARTIALLY_PAID'
+  | 'PAID'
+  | 'CANCELLED'
+  | 'EXPIRED'
+  | 'FAILED';
+
+export type ParticipantPaymentStatus =
+  | 'NOT_REQUIRED'
+  | 'PENDING'
+  | 'PROCESSING'
+  | 'PAID'
+  | 'FAILED'
+  | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED'
+  | 'CANCELLED';
+
+export type PaymentAttemptStatus = 'INITIATED' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED';
+
+export type PaymentLedgerEventType =
+  | 'OBLIGATION_CREATED'
+  | 'PAYMENT_ATTEMPT_INITIATED'
+  | 'PAYMENT_SIMULATION_SUCCEEDED'
+  | 'PAYMENT_SIMULATION_FAILED'
+  | 'PAYMENT_REFUNDED'
+  | 'PAYMENT_CANCELLED'
+  | 'PAYMENT_ADJUSTMENT';
+
+export type PaymentRefundStatus = 'COMPLETED' | 'FAILED';
+
+export type PaymentMethodPlaceholder =
+  | 'DEMO_INSTANT_PAY'
+  | 'DEMO_UPI_SIMULATOR'
+  | 'DEMO_CARD_SIMULATOR';
+
+export interface PaymentOrderSnapshotItemDto {
+  menuItemId: string;
+  itemName: string;
+  quantity: number;
+  unitPriceCents: number;
+  customizationTotalCents: number;
+  lineTotalCents: number;
+}
+
+export interface PaymentOrderSnapshotParticipantDto {
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  role: GroupRole;
+  joinedAt: string;
+  itemSubtotalCents: number;
+  items: PaymentOrderSnapshotItemDto[];
+}
+
+export interface PaymentOrderSnapshotDto {
+  orderId: string;
+  groupId: string;
+  groupName: string;
+  orderTitle: string;
+  restaurantId: string;
+  restaurantName: string;
+  fulfillmentType: OrderFulfillmentType;
+  currency: 'USD';
+  itemSubtotalCents: number;
+  taxCents: number;
+  deliveryFeeCents: number;
+  packagingFeeCents: number;
+  discountCents: number;
+  totalCents: number;
+  participants: PaymentOrderSnapshotParticipantDto[];
+  capturedAt: string;
+}
+
+export interface PaymentAllocationDto {
+  id: string;
+  paymentSessionId: string;
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  role: GroupRole;
+  strategy: PaymentSplitStrategy;
+  allocationVersion: number;
+  itemSubtotalCents: number;
+  taxAllocationCents: number;
+  deliveryAllocationCents: number;
+  packagingAllocationCents: number;
+  discountAllocationCents: number;
+  amountOwedCents: number;
+  amountPaidCents: number;
+  amountRefundedCents: number;
+  outstandingCents: number;
+  paymentStatus: ParticipantPaymentStatus;
+  lineItems: PaymentOrderSnapshotItemDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentAttemptDto {
+  id: string;
+  paymentSessionId: string;
+  allocationId: string;
+  userId: string;
+  userName: string;
+  amountCents: number;
+  currency: 'USD';
+  providerId: string;
+  paymentMethodPlaceholder: PaymentMethodPlaceholder;
+  idempotencyKey: string;
+  transactionReference: string;
+  status: PaymentAttemptStatus;
+  failureReason: string | null;
+  isSimulated: true;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface PaymentLedgerEntryDto {
+  id: string;
+  paymentSessionId: string;
+  userId: string;
+  userName: string;
+  paymentAttemptId: string | null;
+  eventType: PaymentLedgerEventType;
+  amountCents: number;
+  currency: 'USD';
+  transactionReference: string;
+  status: string;
+  idempotencyKey: string | null;
+  notes: string;
+  isSimulated: true;
+  createdAt: string;
+}
+
+export interface PaymentRefundDto {
+  id: string;
+  paymentSessionId: string;
+  allocationId: string;
+  userId: string;
+  userName: string;
+  paymentAttemptId: string;
+  initiatedByUserId: string;
+  amountCents: number;
+  currency: 'USD';
+  reason: string;
+  status: PaymentRefundStatus;
+  transactionReference: string;
+  isSimulated: true;
+  createdAt: string;
+}
+
+export interface PaymentReminderDto {
+  id: string;
+  paymentSessionId: string;
+  targetUserId: string;
+  targetUserName: string;
+  sentByUserId: string;
+  sentByUserName: string;
+  outstandingCents: number;
+  message: string;
+  channel: 'IN_APP_ONLY';
+  createdAt: string;
+}
+
+export interface PaymentReconciliationDto {
+  orderTotalCents: number;
+  allocatedTotalCents: number;
+  isAllocationReconciled: boolean;
+  totalCollectedSimulatedCents: number;
+  totalRefundedSimulatedCents: number;
+  netSimulatedCollectedCents: number;
+  totalOutstandingCents: number;
+  paidParticipantsCount: number;
+  pendingParticipantsCount: number;
+  isDemoMode: true;
+}
+
+export interface PaymentSessionDto {
+  id: string;
+  orderId: string;
+  groupId: string;
+  groupName: string;
+  createdByUserId: string;
+  currency: 'USD';
+  splitStrategy: PaymentSplitStrategy;
+  allocationVersion: number;
+  status: PaymentSessionStatus;
+  isDemoMode: true;
+  demoNotice: string;
+  providerId: string;
+  totalAmountCents: number;
+  expiresAt: string | null;
+  isExpired: boolean;
+  orderSnapshot: PaymentOrderSnapshotDto;
+  allocations: PaymentAllocationDto[];
+  attempts: PaymentAttemptDto[];
+  ledgerEntries: PaymentLedgerEntryDto[];
+  refunds: PaymentRefundDto[];
+  reminders: PaymentReminderDto[];
+  reconciliation: PaymentReconciliationDto;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatePaymentSessionPayload {
+  orderId: string;
+  splitStrategy?: PaymentSplitStrategy;
+  includeZeroItemParticipantsInEqualSplit?: boolean;
+  expiresInMinutes?: number | null;
+}
+
+export interface SelectPaymentStrategyPayload {
+  splitStrategy: PaymentSplitStrategy;
+  includeZeroItemParticipantsInEqualSplit?: boolean;
+  openForCheckout?: boolean;
+}
+
+export interface SimulateCheckoutPayload {
+  idempotencyKey: string;
+  paymentMethodPlaceholder?: PaymentMethodPlaceholder;
+  simulateOutcome?: 'success' | 'failure';
+  failureReason?: string;
+}
+
+export interface CreatePaymentRefundPayload {
+  targetUserId: string;
+  amountCents?: number;
+  reason: string;
+}
+
+export interface CreatePaymentReminderPayload {
+  targetUserId: string;
+  message?: string;
+}
+
+export const PAYMENT_STRATEGY_OPTIONS: ReadonlyArray<{
+  value: PaymentSplitStrategy;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'HOST_PAYS',
+    label: 'Host Pays',
+    description: 'The group host covers 100% of the consolidated bill; other members owe $0.00.'
+  },
+  {
+    value: 'EQUAL_SPLIT',
+    label: 'Equal Split',
+    description:
+      'Divides the consolidated order total equally in integer cents, assigning any extra cent deterministically.'
+  },
+  {
+    value: 'ITEM_WISE',
+    label: 'Item-wise Split',
+    description:
+      'Each member pays for their own items and customizations, plus proportional tax/discounts and an equal share of shared delivery & packaging.'
+  }
+] as const;
+
+export const DEMO_PAYMENT_NOTICE =
+  'DEMO PAYMENT MODE: This is a simulated payment. No real money will be charged or transferred.';
+
+
 
 
