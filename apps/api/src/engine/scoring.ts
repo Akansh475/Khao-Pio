@@ -11,7 +11,7 @@ function normalize(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function matchesAllergyToken(allergy: string, allergenToken: string): boolean {
+export function matchesAllergyToken(allergy: string, allergenToken: string): boolean {
   const a = normalize(allergy);
   const t = normalize(allergenToken);
   if (a.includes(t) || t.includes(a)) return true;
