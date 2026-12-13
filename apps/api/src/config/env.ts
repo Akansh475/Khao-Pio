@@ -50,7 +50,11 @@ const envSchema = z
     AI_API_KEY: z.string().optional().default(''),
     AI_MODEL: z.string().default('gpt-4o-mini'),
     AI_BASE_URL: z.string().default('https://api.openai.com/v1'),
-    AI_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(8000)
+    AI_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(8000),
+    RESTAURANT_PROVIDER: z.enum(['demo', 'external-rest']).default('demo'),
+    RESTAURANT_API_KEY: z.string().optional().default(''),
+    RESTAURANT_API_BASE_URL: z.string().optional().default(''),
+    RESTAURANT_API_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(6000)
   })
   .superRefine((data, ctx) => {
     if (
