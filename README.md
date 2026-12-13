@@ -42,7 +42,7 @@ cp .env.example .env
      ```env
      DATABASE_URL=postgresql://postgres:postgres@localhost:5432/squadchoice?schema=public
      ```
-   - Apply the SQL migrations (`001_part2_auth_and_groups.sql`, `002_part3_squadai_and_voting.sql`, and `003_part4_squaddine.sql`):
+   - Apply the SQL migrations (`001_part2_auth_and_groups.sql`, `002_part3_squadai_and_voting.sql`, `003_part4_squaddine.sql`, and `004_part5_squadorder.sql`):
      ```sh
      npm run db:migrate
      ```
