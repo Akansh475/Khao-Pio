@@ -551,3 +551,266 @@ export const AMBIENCE_PREFERENCE_OPTIONS = [
   'Fast Delivery Friendly'
 ] as const;
 
+// ==========================================
+// Part 4: SquadDine Restaurant Discovery & Group Dining
+// ==========================================
+
+export type DiningPlanStatus =
+  | 'DRAFT'
+  | 'SHORTLISTED'
+  | 'VOTING'
+  | 'RESTAURANT_SELECTED'
+  | 'HANDOFF_INITIATED';
+
+export type DiningHandoffStatus =
+  | 'NOT_STARTED'
+  | 'EXTERNAL_LINK_OPENED'
+  | 'CONTACT_COPIED';
+
+export type DiningVotingOutcome =
+  | 'NONE'
+  | 'IN_PROGRESS'
+  | 'WINNER_SELECTED'
+  | 'TIE'
+  | 'NO_VOTES';
+
+export type RestaurantPriceTier = '$' | '$$' | '$$$' | '$$$$';
+
+export type RestaurantProviderMode = 'live' | 'demo' | 'unavailable';
+
+export interface RestaurantOfferDto {
+  id: string;
+  title: string;
+  description: string;
+  discountPercent: number | null;
+  discountFlatAmount: number | null;
+  isDemoOffer: boolean;
+  termsNote: string;
+}
+
+export interface RestaurantDietaryCompatibilityDto {
+  vegetarianFriendlyVerified: boolean;
+  veganOptionsVerified: boolean;
+  supportedDietaryStyles: DietaryStyle[];
+  supportedRestrictions: string[];
+  allergenWarnings: string[];
+  keyIngredients: string[];
+}
+
+export interface RestaurantReservationHandoffDto {
+  supportsExternalBooking: boolean;
+  bookingProviderName: string | null;
+  bookingUrl: string | null;
+  websiteUrl: string | null;
+  phone: string | null;
+  handoffNotice: string;
+}
+
+export interface RestaurantCostProfileDto {
+  estimatedFoodCostPerPerson: number;
+  taxRatePercent: number;
+  serviceChargePercent: number;
+  assumptions: string[];
+}
+
+export interface RestaurantDto {
+  id: string;
+  externalId: string;
+  providerId: string;
+  isDemoData: boolean;
+  sourceLabel: string;
+  name: string;
+  description: string;
+  images: string[];
+  locationArea: string;
+  address: string;
+  distanceKm: number | null;
+  cuisine: string;
+  cuisines: string[];
+  category: string;
+  priceTier: RestaurantPriceTier;
+  estimatedPricePerPerson: number;
+  rating: number | null;
+  reviewCount: number | null;
+  openingHours: string | null;
+  isOpenAtPreferredTime: boolean | null;
+  offers: RestaurantOfferDto[];
+  dietaryCompatibility: RestaurantDietaryCompatibilityDto;
+  ambienceTags: string[];
+  reservationHandoff: RestaurantReservationHandoffDto;
+  costProfile: RestaurantCostProfileDto;
+}
+
+export interface RestaurantProviderMetaDto {
+  providerId: string;
+  mode: RestaurantProviderMode;
+  label: string;
+  isDemo: boolean;
+  message: string | null;
+}
+
+export interface RestaurantSearchParams {
+  query?: string;
+  locationArea?: string;
+  cuisine?: string;
+  maxBudgetPerPerson?: number;
+  minRating?: number;
+  maxDistanceKm?: number;
+  dietaryStyle?: DietaryStyle;
+  vegetarianFriendlyOnly?: boolean;
+  requiredRestrictions?: string[];
+  excludedAllergens?: string[];
+  preferredTime?: string;
+}
+
+export interface RestaurantSearchResultDto {
+  restaurants: RestaurantDto[];
+  totalCount: number;
+  provider: RestaurantProviderMetaDto;
+}
+
+export interface DiningCostEstimateDto {
+  currency: 'USD';
+  partySize: number;
+  foodCostPerPerson: number;
+  taxRatePercent: number;
+  taxAmountPerPerson: number;
+  serviceChargePercent: number;
+  serviceChargePerPerson: number;
+  appliedOfferTitle: string | null;
+  discountPerPerson: number;
+  totalEstimatedPerPerson: number;
+  estimatedGroupTotal: number;
+  isEstimate: true;
+  isDemoEstimate: boolean;
+  assumptions: string[];
+}
+
+export interface DiningShortlistItemDto {
+  id: string;
+  diningPlanId: string;
+  restaurantId: string;
+  votingOptionId: string | null;
+  rank: number;
+  restaurant: RestaurantDto;
+  costEstimate: DiningCostEstimateDto;
+  overallCompatibilityScore: number;
+  fairnessScore: number;
+  budgetCompatibilityScore: number;
+  dietaryCompatibilityScore: number;
+  preferenceCompatibilityScore: number;
+  membersSatisfiedCount: number;
+  totalMembersEvaluated: number;
+  reasons: string[];
+  compromises: string[];
+  excludedAllergens: string[];
+  hardConstraintsPassed: boolean;
+  createdAt: string;
+}
+
+export interface DiningPlanDto {
+  id: string;
+  groupId: string;
+  groupName: string;
+  createdByUserId: string;
+  title: string;
+  diningDate: string;
+  preferredTime: string;
+  locationArea: string;
+  partySize: number;
+  maxBudgetPerPerson: number;
+  effectiveBudgetCapPerPerson: number;
+  maxDistanceKm: number;
+  occasion: string;
+  additionalRequirements: string;
+  status: DiningPlanStatus;
+  recommendationSessionId: string | null;
+  votingSessionId: string | null;
+  votingSession: VotingSessionDto | null;
+  votingOutcome: DiningVotingOutcome;
+  tiedShortlistItemIds: string[];
+  selectedShortlistItemId: string | null;
+  selectedItem: DiningShortlistItemDto | null;
+  handoffStatus: DiningHandoffStatus;
+  handoffExternalUrl: string | null;
+  handoffOpenedAt: string | null;
+  handoffNotes: string;
+  shortlist: DiningShortlistItemDto[];
+  preferenceSummary: GroupPreferenceSummaryDto | null;
+  aiMode: RecommendationGenerationMode | null;
+  aiProviderLabel: string | null;
+  aiFallbackReason: string | null;
+  providerMeta: RestaurantProviderMetaDto | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateDiningPlanPayload {
+  title: string;
+  diningDate: string;
+  preferredTime: string;
+  locationArea: string;
+  partySize: number;
+  maxBudgetPerPerson: number;
+  maxDistanceKm: number;
+  occasion?: string;
+  additionalRequirements?: string;
+}
+
+export interface UpdateDiningPlanPayload {
+  title?: string;
+  diningDate?: string;
+  preferredTime?: string;
+  locationArea?: string;
+  partySize?: number;
+  maxBudgetPerPerson?: number;
+  maxDistanceKm?: number;
+  occasion?: string;
+  additionalRequirements?: string;
+}
+
+export interface GenerateDiningShortlistPayload {
+  cuisineFilter?: string;
+  maxResults?: number;
+}
+
+export interface StartDiningVotePayload {
+  title?: string;
+  description?: string;
+  durationMinutes?: number | null;
+  shortlistItemIds?: string[];
+}
+
+export interface SelectDiningWinnerPayload {
+  shortlistItemId: string;
+  reason?: string;
+}
+
+export interface RecordDiningHandoffPayload {
+  action: 'external_link_opened' | 'contact_copied';
+  notes?: string;
+}
+
+export const DINING_TIME_SLOTS = [
+  '12:00',
+  '13:00',
+  '18:30',
+  '19:00',
+  '19:30',
+  '20:00',
+  '20:30',
+  '21:00'
+] as const;
+
+export const PRICE_TIER_OPTIONS: ReadonlyArray<{
+  value: RestaurantPriceTier;
+  label: string;
+  hint: string;
+}> = [
+  { value: '$', label: '$ (Under $16)', hint: 'Casual & budget-friendly' },
+  { value: '$$', label: '$$ ($16–$28)', hint: 'Mid-range neighborhood dining' },
+  { value: '$$$', label: '$$$ ($29–$45)', hint: 'Upscale shared plates & bistros' },
+  { value: '$$$$', label: '$$$$ ($46+)', hint: 'Fine dining & tasting menus' }
+] as const;
+
+
