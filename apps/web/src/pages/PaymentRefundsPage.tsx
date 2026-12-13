@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { Ban, RefreshCw } from 'lucide-react';
 import {
@@ -30,12 +30,11 @@ export function PaymentRefundsPage() {
 
   const refundableAllocations =
     session?.allocations.filter((a) => a.amountPaidCents - a.amountRefundedCents > 0) ?? [];
-
-  useEffect(() => {
-    if (refundableAllocations.length > 0 && !refundableAllocations.some((a) => a.userId === targetUserId)) {
-      setTargetUserId(refundableAllocations[0].userId);
-    }
-  }, [refundableAllocations, targetUserId]);
+  const effectiveTargetUserId = refundableAllocations.some(
+    (a) => a.userId === targetUserId
+  )
+    ? targetUserId
+    : (refundableAllocations[0]?.userId ?? '');
 
   if (authStatus !== 'authenticated') {
     return (
@@ -54,7 +53,7 @@ export function PaymentRefundsPage() {
 
   const handleRefundSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!session || !isHost || !targetUserId || busy) return;
+    if (!session || !isHost || !effectiveTargetUserId || busy) return;
     setBusy(true);
     setActionErr(null);
     setActionMsg(null);
@@ -65,7 +64,7 @@ export function PaymentRefundsPage() {
           ? Math.round(parsedUsd * 100)
           : undefined;
       const res = await apiClient.pay.createRefund(session.id, {
-        targetUserId,
+        targetUserId: effectiveTargetUserId,
         amountCents,
         reason: refundReason.trim()
       });
@@ -151,7 +150,7 @@ export function PaymentRefundsPage() {
                         id={targetId}
                         name="targetUserId"
                         className="sc-pay-select"
-                        value={targetUserId}
+                        value={effectiveTargetUserId}
                         disabled={!isHost || busy}
                         onChange={(e) => setTargetUserId(e.target.value)}
                       >

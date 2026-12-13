@@ -42,7 +42,7 @@ cp .env.example .env
      ```env
      DATABASE_URL=postgresql://postgres:postgres@localhost:5432/squadchoice?schema=public
      ```
-   - Apply the SQL migrations (`001_part2_auth_and_groups.sql`, `002_part3_squadai_and_voting.sql`, `003_part4_squaddine.sql`, and `004_part5_squadorder.sql`):
+   - Apply the SQL migrations (`001_part2_auth_and_groups.sql`, `002_part3_squadai_and_voting.sql`, `003_part4_squaddine.sql`, `004_part5_squadorder.sql`, and `005_part6_squadpay.sql`):
      ```sh
      npm run db:migrate
      ```
@@ -52,6 +52,7 @@ cp .env.example .env
 
    - Set `AI_API_KEY` (and optionally `AI_MODEL`, `AI_BASE_URL`, `AI_TIMEOUT_MS`) in `.env` to enable OpenAI-compatible AI ranking. Leave `AI_API_KEY` empty to run on the deterministic fairness-aware constraint & scoring fallback engine.
    - Leave `RESTAURANT_PROVIDER=demo` (default) for the clearly labelled demo restaurant catalog, or set `RESTAURANT_PROVIDER=external-rest` with `RESTAURANT_API_BASE_URL` and `RESTAURANT_API_KEY` to connect an external restaurant API through the backend.
+   - Leave `PAYMENT_PROVIDER=demo` (default) for SquadPay's clearly labelled simulated checkout and append-only demo payment ledger (no real money is ever charged or transferred).
 
 5. Run both frontend and backend in development mode:
 
