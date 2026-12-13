@@ -33,6 +33,13 @@ export class DatabaseClient {
         connectionTimeoutMillis: this.config.connectionTimeoutMs,
         ssl: this.config.ssl ? { rejectUnauthorized: false } : undefined
       });
+      this.pool.on('error', (err) => {
+        const code = (err as { code?: string }).code;
+        const safeMessage = err.message.replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-uri]');
+        console.error(
+          `[SquadChoice DB] Unexpected idle PostgreSQL client error${code ? ` (${code})` : ''}: ${safeMessage}`
+        );
+      });
     }
 
     return this.pool;
