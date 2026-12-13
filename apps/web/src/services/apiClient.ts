@@ -2,9 +2,13 @@ import type {
   ApiResponse,
   AuthSessionDto,
   CastVotePayload,
+  CreateDiningPlanPayload,
   CreateGroupPayload,
   CreateInvitationPayload,
   CreateVotingSessionPayload,
+  DiningCostEstimateDto,
+  DiningPlanDto,
+  GenerateDiningShortlistPayload,
   GenerateRecommendationsPayload,
   GroupDetailDto,
   GroupInvitationDto,
@@ -17,7 +21,15 @@ import type {
   MemberGroupPreferenceDto,
   PlatformMetaData,
   RecommendationSessionDto,
+  RecordDiningHandoffPayload,
   RegisterPayload,
+  RestaurantDto,
+  RestaurantProviderMetaDto,
+  RestaurantSearchParams,
+  RestaurantSearchResultDto,
+  SelectDiningWinnerPayload,
+  StartDiningVotePayload,
+  UpdateDiningPlanPayload,
   UpdateGroupPayload,
   UpdateMemberPreferencePayload,
   UpdateProfilePayload,
@@ -273,6 +285,149 @@ export const apiClient = {
       return fetchJson<{ session: VotingSessionDto }>(
         `/groups/${groupId}/voting/${votingSessionId}/close`,
         { method: 'POST' }
+      );
+    }
+  },
+  dine: {
+    searchRestaurants(
+      params: RestaurantSearchParams = {},
+      signal?: AbortSignal
+    ): Promise<RestaurantSearchResultDto> {
+      const sp = new URLSearchParams();
+      if (params.query) sp.set('query', params.query);
+      if (params.locationArea) sp.set('locationArea', params.locationArea);
+      if (params.cuisine) sp.set('cuisine', params.cuisine);
+      if (params.maxBudgetPerPerson !== undefined) {
+        sp.set('maxBudgetPerPerson', String(params.maxBudgetPerPerson));
+      }
+      if (params.minRating !== undefined) sp.set('minRating', String(params.minRating));
+      if (params.maxDistanceKm !== undefined) {
+        sp.set('maxDistanceKm', String(params.maxDistanceKm));
+      }
+      if (params.dietaryStyle) sp.set('dietaryStyle', params.dietaryStyle);
+      if (params.vegetarianFriendlyOnly) sp.set('vegetarianFriendlyOnly', 'true');
+      if (params.requiredRestrictions && params.requiredRestrictions.length > 0) {
+        sp.set('requiredRestrictions', params.requiredRestrictions.join(','));
+      }
+      if (params.excludedAllergens && params.excludedAllergens.length > 0) {
+        sp.set('excludedAllergens', params.excludedAllergens.join(','));
+      }
+      const qs = sp.toString();
+      return fetchJson<RestaurantSearchResultDto>(
+        `/dine/restaurants${qs ? `?${qs}` : ''}`,
+        { signal }
+      );
+    },
+    getRestaurant(
+      restaurantId: string,
+      partySize = 4,
+      signal?: AbortSignal
+    ): Promise<{
+      restaurant: RestaurantDto;
+      provider: RestaurantProviderMetaDto;
+      costEstimate: DiningCostEstimateDto;
+    }> {
+      return fetchJson<{
+        restaurant: RestaurantDto;
+        provider: RestaurantProviderMetaDto;
+        costEstimate: DiningCostEstimateDto;
+      }>(`/dine/restaurants/${encodeURIComponent(restaurantId)}?partySize=${partySize}`, {
+        signal
+      });
+    },
+    listMyPlans(signal?: AbortSignal): Promise<{ plans: DiningPlanDto[] }> {
+      return fetchJson<{ plans: DiningPlanDto[] }>('/dine/plans', { signal });
+    },
+    listGroupPlans(
+      groupId: string,
+      signal?: AbortSignal
+    ): Promise<{ plans: DiningPlanDto[] }> {
+      return fetchJson<{ plans: DiningPlanDto[] }>(`/groups/${groupId}/dine/plans`, {
+        signal
+      });
+    },
+    createPlan(
+      groupId: string,
+      payload: CreateDiningPlanPayload
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(`/groups/${groupId}/dine/plans`, {
+        method: 'POST',
+        body: payload
+      });
+    },
+    getPlan(
+      groupId: string,
+      planId: string,
+      signal?: AbortSignal
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(`/groups/${groupId}/dine/plans/${planId}`, {
+        signal
+      });
+    },
+    updatePlan(
+      groupId: string,
+      planId: string,
+      payload: UpdateDiningPlanPayload
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(`/groups/${groupId}/dine/plans/${planId}`, {
+        method: 'PATCH',
+        body: payload
+      });
+    },
+    generateShortlist(
+      groupId: string,
+      planId: string,
+      payload: GenerateDiningShortlistPayload = {}
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(
+        `/groups/${groupId}/dine/plans/${planId}/shortlist`,
+        { method: 'POST', body: payload }
+      );
+    },
+    startVoting(
+      groupId: string,
+      planId: string,
+      payload: StartDiningVotePayload = {}
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(
+        `/groups/${groupId}/dine/plans/${planId}/voting`,
+        { method: 'POST', body: payload }
+      );
+    },
+    castVote(
+      groupId: string,
+      planId: string,
+      payload: CastVotePayload
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(
+        `/groups/${groupId}/dine/plans/${planId}/voting/vote`,
+        { method: 'POST', body: payload }
+      );
+    },
+    closeVoting(groupId: string, planId: string): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(
+        `/groups/${groupId}/dine/plans/${planId}/voting/close`,
+        { method: 'POST' }
+      );
+    },
+    selectWinner(
+      groupId: string,
+      planId: string,
+      payload: SelectDiningWinnerPayload
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(
+        `/groups/${groupId}/dine/plans/${planId}/select-winner`,
+        { method: 'POST', body: payload }
+      );
+    },
+    recordHandoff(
+      groupId: string,
+      planId: string,
+      payload: RecordDiningHandoffPayload
+    ): Promise<{ plan: DiningPlanDto }> {
+      return fetchJson<{ plan: DiningPlanDto }>(
+        `/groups/${groupId}/dine/plans/${planId}/handoff`,
+        { method: 'POST', body: payload }
       );
     }
   }
