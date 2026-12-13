@@ -7,6 +7,7 @@ import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
+import type { RestaurantProvider } from './providers/restaurantProvider.js';
 import type { DataStore } from './repositories/index.js';
 import { createApiV1Router } from './routes/index.js';
 import type { AiProviderService } from './services/aiProvider.service.js';
@@ -14,6 +15,7 @@ import type { AiProviderService } from './services/aiProvider.service.js';
 export interface CreateAppOptions {
   dataStore?: DataStore | null;
   aiProvider?: AiProviderService;
+  restaurantProvider?: RestaurantProvider;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -43,7 +45,8 @@ export function createApp(options: CreateAppOptions = {}) {
     env.API_PREFIX,
     createApiV1Router({
       dataStore: options.dataStore,
-      aiProvider: options.aiProvider
+      aiProvider: options.aiProvider,
+      restaurantProvider: options.restaurantProvider
     })
   );
 

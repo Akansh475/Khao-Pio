@@ -9,8 +9,8 @@ metaRouter.get('/', (req, res) => {
     product: PRODUCT_IDENTITY,
     modules: SQUAD_MODULES,
     phase: {
-      part: 3,
-      label: 'SquadAI Shared Group Decision Engine & Voting',
+      part: 4,
+      label: 'SquadDine Restaurant Discovery & Group Dining Workflow',
       implementedCapabilities: [
         'Frontend & backend TypeScript workspace foundation',
         'Client-side routing & reusable design system',
@@ -19,10 +19,11 @@ metaRouter.get('/', (req, res) => {
         'User dietary profiles & group management with HOST/MEMBER roles',
         'SquadAI group preference aggregation & hard-constraint filtering',
         'Fairness-aware recommendation scoring with AI & deterministic fallback',
-        'Reusable single-choice group voting sessions with live results'
+        'Reusable single-choice group voting sessions with live results',
+        'SquadDine dining plan creation, restaurant discovery & modular provider interface',
+        'SquadAI restaurant shortlist, cost estimation & external reservation handoff'
       ],
       upcomingCapabilities: [
-        'SquadDine restaurant discovery integrations',
         'SquadOrder group cart workflows',
         'SquadPay payment orchestration'
       ]

@@ -1,15 +1,19 @@
 import { Router } from 'express';
 import { PRODUCT_IDENTITY } from '@squadchoice/shared';
 import { createRequireAuth } from '../middleware/auth.js';
+import type { RestaurantProvider } from '../providers/restaurantProvider.js';
 import { resolveDataStore, type DataStore } from '../repositories/index.js';
 import { AiProviderService } from '../services/aiProvider.service.js';
 import { AuthService } from '../services/auth.service.js';
 import { GroupService } from '../services/group.service.js';
+import { RestaurantDiscoveryService } from '../services/restaurantDiscovery.service.js';
 import { SquadAiService } from '../services/squadai.service.js';
+import { SquadDineService } from '../services/squadDine.service.js';
 import { UserService } from '../services/user.service.js';
 import { VotingService } from '../services/voting.service.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { createAuthRouter } from './auth.routes.js';
+import { createGroupDineRouter, createPublicDineRouter } from './dine.routes.js';
 import { createGroupsRouter } from './groups.routes.js';
 import { healthRouter } from './health.routes.js';
 import { createInvitationsRouter } from './invitations.routes.js';
@@ -21,6 +25,7 @@ import { createVotingRouter } from './voting.routes.js';
 export interface ApiRouterOptions {
   dataStore?: DataStore | null;
   aiProvider?: AiProviderService;
+  restaurantProvider?: RestaurantProvider;
 }
 
 export function createApiV1Router(options: ApiRouterOptions = {}) {
@@ -29,11 +34,23 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
   const getStore = () => resolveDataStore(options.dataStore);
   const requireAuth = createRequireAuth(getStore);
 
+  const aiProvider = options.aiProvider ?? new AiProviderService();
   const authService = new AuthService(getStore);
   const userService = new UserService(getStore);
   const groupService = new GroupService(getStore);
-  const squadAiService = new SquadAiService(getStore, options.aiProvider);
+  const squadAiService = new SquadAiService(getStore, aiProvider);
   const votingService = new VotingService(getStore);
+  const discoveryService = new RestaurantDiscoveryService(
+    getStore,
+    options.restaurantProvider
+  );
+  const squadDineService = new SquadDineService(
+    getStore,
+    squadAiService,
+    votingService,
+    discoveryService,
+    aiProvider
+  );
 
   router.get('/', (req, res) => {
     sendSuccess(req, res, {
@@ -45,7 +62,8 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
         auth: '/auth',
         users: '/users',
         groups: '/groups',
-        invitations: '/invitations'
+        invitations: '/invitations',
+        dine: '/dine'
       }
     });
   });
@@ -54,10 +72,12 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
   router.use('/meta', metaRouter);
   router.use('/auth', createAuthRouter(authService, requireAuth));
   router.use('/users', createUsersRouter(userService, requireAuth));
+  router.use('/dine', createPublicDineRouter(discoveryService, squadDineService, requireAuth));
 
   const groupsRouter = createGroupsRouter(groupService, requireAuth);
   groupsRouter.use('/:groupId', createSquadAiRouter(squadAiService, requireAuth));
   groupsRouter.use('/:groupId/voting', createVotingRouter(votingService, requireAuth));
+  groupsRouter.use('/:groupId/dine', createGroupDineRouter(squadDineService, requireAuth));
   router.use('/groups', groupsRouter);
 
   router.use('/invitations', createInvitationsRouter(groupService, requireAuth));
