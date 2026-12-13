@@ -299,6 +299,7 @@ export interface RefundPaymentAllocationInput {
   initiatedByUserId: string;
   amountCents?: number;
   reason: string;
+  idempotencyKey?: string;
   executeRefund: (params: {
     amountCents: number;
     originalTransactionRef: string;
@@ -452,6 +453,53 @@ export interface DataStore {
   refundPaymentAllocation(input: RefundPaymentAllocationInput): Promise<PaymentSessionDto>;
   cancelPaymentSession(input: CancelPaymentSessionInput): Promise<PaymentSessionDto>;
   createPaymentReminder(input: CreatePaymentReminderInput): Promise<PaymentReminderDto>;
+  materializeExpiredSessions(): Promise<{
+    expiredPaymentSessions: number;
+    closedVotingSessions: number;
+  }>;
+}
+
+export const NON_EXPIRABLE_PAYMENT_STATUSES: ReadonlyArray<PaymentSessionStatus> = [
+  'PAID',
+  'PARTIALLY_REFUNDED',
+  'REFUNDED',
+  'CANCELLED',
+  'EXPIRED'
+];
+
+export function isPaymentSessionExpired(
+  status: PaymentSessionStatus,
+  expiresAtIso: string | null,
+  nowMs = Date.now()
+): boolean {
+  if (NON_EXPIRABLE_PAYMENT_STATUSES.includes(status)) {
+    return false;
+  }
+  return Boolean(expiresAtIso && new Date(expiresAtIso).getTime() <= nowMs);
+}
+
+export function derivePaymentSessionStatusAfterRefund(
+  allocations: ReadonlyArray<{
+    amountOwedCents: number;
+    amountPaidCents: number;
+    amountRefundedCents: number;
+  }>
+): PaymentSessionStatus {
+  const payable = allocations.filter((a) => a.amountOwedCents > 0);
+  const unpaidCount = payable.filter(
+    (a) => a.amountPaidCents < a.amountOwedCents
+  ).length;
+  const totalPaid = allocations.reduce((sum, a) => sum + a.amountPaidCents, 0);
+  const totalRefunded = allocations.reduce((sum, a) => sum + a.amountRefundedCents, 0);
+  const netCollected = Math.max(0, totalPaid - totalRefunded);
+
+  if (unpaidCount === 0 && payable.length > 0) {
+    if (totalRefunded === 0) return 'PAID';
+    if (netCollected === 0) return 'REFUNDED';
+    return 'PARTIALLY_REFUNDED';
+  }
+
+  return netCollected > 0 ? 'PARTIALLY_PAID' : 'AWAITING_PAYMENT';
 }
 
 export function buildPaymentReconciliation(

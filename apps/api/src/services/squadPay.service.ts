@@ -266,12 +266,22 @@ export class SquadPayService {
     const { session } = await this.loadAuthorizedSession(sessionId, actorUserId);
     await this.assertHost(session.groupId, actorUserId);
 
+    const trimmedReason = input.reason.trim();
+    if (trimmedReason.length < 2) {
+      throw new AppError(
+        'Provide a refund reason of at least 2 characters.',
+        400,
+        'INVALID_REFUND_REASON'
+      );
+    }
+
     return this.getStore().refundPaymentAllocation({
       sessionId: session.id,
       initiatedByUserId: actorUserId,
       targetUserId: input.targetUserId,
       amountCents: input.amountCents,
-      reason: input.reason,
+      reason: trimmedReason,
+      idempotencyKey: input.idempotencyKey?.trim() || undefined,
       executeRefund: ({ amountCents, originalTransactionRef }) =>
         this.paymentProvider.executeRefund({
           sessionId: session.id,
@@ -279,7 +289,7 @@ export class SquadPayService {
           amountCents,
           currency: 'USD',
           originalTransactionRef,
-          reason: input.reason
+          reason: trimmedReason
         })
     });
   }

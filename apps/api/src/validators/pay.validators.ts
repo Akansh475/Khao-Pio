@@ -28,7 +28,8 @@ export const simulateCheckoutSchema = z.object({
 export const createPaymentRefundSchema = z.object({
   targetUserId: z.string().uuid('Provide a valid participant user ID.'),
   amountCents: z.coerce.number().int().min(1).max(10000000).optional(),
-  reason: z.string().trim().min(2, 'Provide a refund reason.').max(240)
+  reason: z.string().trim().min(2, 'Provide a refund reason.').max(240),
+  idempotencyKey: z.string().trim().min(4).max(120).optional()
 });
 
 export const cancelPaymentSessionSchema = z.object({

@@ -104,7 +104,10 @@ export function PaymentRefundsPage() {
   };
 
   const canCancel =
-    session !== null && !['PAID', 'CANCELLED', 'EXPIRED'].includes(session.status);
+    session !== null &&
+    !['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED', 'EXPIRED'].includes(
+      session.status
+    );
 
   return (
     <section className="sc-pay-page" aria-labelledby="pay-refunds-heading">

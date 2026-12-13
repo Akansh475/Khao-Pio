@@ -61,7 +61,10 @@ import { AppError } from '../utils/apiResponse.js';
 import {
   buildPaymentReconciliation,
   deriveDiningVotingState,
+  derivePaymentSessionStatusAfterRefund,
   inferDietaryStyleFromProfile,
+  isPaymentSessionExpired,
+  NON_EXPIRABLE_PAYMENT_STATUSES,
   VALID_ORDER_TRANSITIONS,
   type AddDeliveryTrackingEventInput,
   type AddOrderCartItemInput,
@@ -1660,10 +1663,20 @@ export class PostgresDataStore implements DataStore {
         throw new AppError('Voting session not found.', 404, 'VOTING_SESSION_NOT_FOUND');
       }
 
-      if (
-        session.status === 'CLOSED' ||
-        (session.closes_at && session.closes_at.getTime() <= Date.now())
-      ) {
+      if (session.status === 'OPEN' && session.closes_at && session.closes_at.getTime() <= Date.now()) {
+        await client.query(
+          `
+          UPDATE voting_sessions
+          SET status = 'CLOSED', closed_at = COALESCE(closed_at, closes_at)
+          WHERE id = $1
+          `,
+          [votingSessionId]
+        );
+        await client.query('COMMIT');
+        throw new AppError('This voting session is closed.', 400, 'VOTING_SESSION_CLOSED');
+      }
+
+      if (session.status === 'CLOSED') {
         throw new AppError('This voting session is closed.', 400, 'VOTING_SESSION_CLOSED');
       }
 
@@ -1718,7 +1731,12 @@ export class PostgresDataStore implements DataStore {
     const res = await this.pool.query(
       `
       UPDATE voting_sessions
-      SET status = 'CLOSED', closed_at = COALESCE(closed_at, now())
+      SET
+        status = 'CLOSED',
+        closed_at = COALESCE(
+          closed_at,
+          CASE WHEN closes_at IS NOT NULL AND closes_at <= now() THEN closes_at ELSE now() END
+        )
       WHERE id = $1 AND group_id = $2
       RETURNING id
       `,
@@ -1929,17 +1947,6 @@ export class PostgresDataStore implements DataStore {
         selectedShortlistItemId: row.selected_shortlist_item_id,
         status: row.status
       });
-
-      if (derived.selectedShortlistItemId && !row.selected_shortlist_item_id) {
-        await this.pool.query(
-          `
-          UPDATE dining_plans
-          SET selected_shortlist_item_id = $2, status = $3, updated_at = now()
-          WHERE id = $1
-          `,
-          [row.id, derived.selectedShortlistItemId, derived.status]
-        );
-      }
 
       const diningDate =
         row.dining_date instanceof Date
@@ -3978,16 +3985,14 @@ export class PostgresDataStore implements DataStore {
     return rows.map((row) => {
       const totalCents = Number(row.total_amount_cents);
       const expiresAtIso = row.expires_at ? toIso(row.expires_at) : null;
-      const isExpired = Boolean(
-        expiresAtIso &&
-          new Date(expiresAtIso).getTime() <= Date.now() &&
-          !['PAID', 'CANCELLED', 'EXPIRED'].includes(row.status)
-      );
+      const isExpired = isPaymentSessionExpired(row.status, expiresAtIso);
       const effectiveStatus: PaymentSessionStatus = isExpired ? 'EXPIRED' : row.status;
       const allocations = (allocMap.get(row.id) ?? []).map((a) => ({
         ...a,
         outstandingCents:
-          effectiveStatus === 'CANCELLED' || effectiveStatus === 'EXPIRED'
+          effectiveStatus === 'CANCELLED' ||
+          effectiveStatus === 'EXPIRED' ||
+          effectiveStatus === 'REFUNDED'
             ? 0
             : a.outstandingCents
       }));
@@ -4021,6 +4026,24 @@ export class PostgresDataStore implements DataStore {
     });
   }
 
+  private async expireSinglePaymentSessionInTx(
+    client: pg.PoolClient,
+    sessionId: string
+  ): Promise<void> {
+    await client.query(
+      "UPDATE payment_sessions SET status = 'EXPIRED', updated_at = now() WHERE id = $1",
+      [sessionId]
+    );
+    await client.query(
+      `
+      UPDATE payment_allocations
+      SET payment_status = 'CANCELLED', updated_at = now()
+      WHERE payment_session_id = $1 AND payment_status IN ('PENDING', 'FAILED')
+      `,
+      [sessionId]
+    );
+  }
+
   public async createPaymentSession(
     input: CreatePaymentSessionInput
   ): Promise<PaymentSessionDto> {
@@ -4028,6 +4051,29 @@ export class PostgresDataStore implements DataStore {
     let sessionId = '';
     try {
       await client.query('BEGIN');
+
+      const expiredActive = await client.query<{ id: string }>(
+        `
+        UPDATE payment_sessions
+        SET status = 'EXPIRED', updated_at = now()
+        WHERE order_id = $1
+          AND status IN ('CREATED', 'ALLOCATED', 'AWAITING_PAYMENT', 'PARTIALLY_PAID')
+          AND expires_at IS NOT NULL
+          AND expires_at <= now()
+        RETURNING id
+        `,
+        [input.orderId]
+      );
+      for (const row of expiredActive.rows) {
+        await client.query(
+          `
+          UPDATE payment_allocations
+          SET payment_status = 'CANCELLED', updated_at = now()
+          WHERE payment_session_id = $1 AND payment_status IN ('PENDING', 'FAILED')
+          `,
+          [row.id]
+        );
+      }
 
       const sessRes = await client.query<{ id: string }>(
         `
@@ -4190,7 +4236,10 @@ export class PostgresDataStore implements DataStore {
       FROM payment_sessions ps
       INNER JOIN groups g ON g.id = ps.group_id
       WHERE ps.order_id = $1
-      ORDER BY (ps.status NOT IN ('CANCELLED', 'EXPIRED')) DESC, ps.created_at DESC
+      ORDER BY (
+        ps.status NOT IN ('CANCELLED', 'EXPIRED', 'REFUNDED')
+        AND (ps.expires_at IS NULL OR ps.expires_at > now())
+      ) DESC, ps.created_at DESC
       LIMIT 1
       `,
       [orderId]
@@ -4225,21 +4274,18 @@ export class PostgresDataStore implements DataStore {
         throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
       }
 
-      if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
-        await client.query(
-          "UPDATE payment_sessions SET status = 'EXPIRED', updated_at = now() WHERE id = $1",
-          [input.sessionId]
-        );
-        await client.query('COMMIT');
-        throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
-      }
-
       if (!['CREATED', 'ALLOCATED', 'AWAITING_PAYMENT'].includes(sess.status)) {
         throw new AppError(
           `Cannot change payment strategy while session status is ${sess.status}.`,
           409,
           'STRATEGY_LOCKED_AFTER_PAYMENT'
         );
+      }
+
+      if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
+        await this.expireSinglePaymentSessionInTx(client, input.sessionId);
+        await client.query('COMMIT');
+        throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
       }
 
       const paidCountRes = await client.query<{ cnt: string }>(
@@ -4348,6 +4394,18 @@ export class PostgresDataStore implements DataStore {
     try {
       await client.query('BEGIN');
 
+      const sessRes = await client.query<{
+        status: PaymentSessionStatus;
+        expires_at: Date | null;
+      }>(
+        'SELECT status, expires_at FROM payment_sessions WHERE id = $1 FOR UPDATE',
+        [input.sessionId]
+      );
+      const sess = sessRes.rows[0];
+      if (!sess) {
+        throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+      }
+
       const existingAttemptRes = await client.query<{ id: string }>(
         `
         SELECT id
@@ -4362,33 +4420,18 @@ export class PostgresDataStore implements DataStore {
         idempotentReplay = true;
         await client.query('COMMIT');
       } else {
-        const sessRes = await client.query<{
-          status: PaymentSessionStatus;
-          expires_at: Date | null;
-        }>(
-          'SELECT status, expires_at FROM payment_sessions WHERE id = $1 FOR UPDATE',
-          [input.sessionId]
-        );
-        const sess = sessRes.rows[0];
-        if (!sess) {
-          throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
-        }
-
-        if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
-          await client.query(
-            "UPDATE payment_sessions SET status = 'EXPIRED', updated_at = now() WHERE id = $1",
-            [input.sessionId]
-          );
-          await client.query('COMMIT');
-          throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
-        }
-
         if (!['ALLOCATED', 'AWAITING_PAYMENT', 'PARTIALLY_PAID'].includes(sess.status)) {
           throw new AppError(
             `Cannot initiate payment while session status is ${sess.status}.`,
             409,
             'PAYMENT_SESSION_NOT_PAYABLE'
           );
+        }
+
+        if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
+          await this.expireSinglePaymentSessionInTx(client, input.sessionId);
+          await client.query('COMMIT');
+          throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
         }
 
         const allocRes = await client.query<{
@@ -4547,30 +4590,24 @@ export class PostgresDataStore implements DataStore {
         );
 
         const summaryRes = await client.query<{
-          payable_cnt: string;
-          paid_cnt: string;
-          any_paid_cnt: string;
+          amount_owed_cents: string | number;
+          amount_paid_cents: string | number;
+          amount_refunded_cents: string | number;
         }>(
           `
-          SELECT
-            count(*) FILTER (WHERE amount_owed_cents > 0)::text AS payable_cnt,
-            count(*) FILTER (WHERE amount_owed_cents > 0 AND payment_status = 'PAID')::text AS paid_cnt,
-            count(*) FILTER (WHERE amount_paid_cents > 0)::text AS any_paid_cnt
+          SELECT amount_owed_cents, amount_paid_cents, amount_refunded_cents
           FROM payment_allocations
           WHERE payment_session_id = $1
           `,
           [input.sessionId]
         );
-        const payableCnt = Number(summaryRes.rows[0]?.payable_cnt ?? 0);
-        const paidCnt = Number(summaryRes.rows[0]?.paid_cnt ?? 0);
-        const anyPaidCnt = Number(summaryRes.rows[0]?.any_paid_cnt ?? 0);
-
-        const nextSessionStatus: PaymentSessionStatus =
-          payableCnt > 0 && paidCnt === payableCnt
-            ? 'PAID'
-            : anyPaidCnt > 0
-              ? 'PARTIALLY_PAID'
-              : 'AWAITING_PAYMENT';
+        const nextSessionStatus = derivePaymentSessionStatusAfterRefund(
+          summaryRes.rows.map((r) => ({
+            amountOwedCents: Number(r.amount_owed_cents),
+            amountPaidCents: Number(r.amount_paid_cents),
+            amountRefundedCents: Number(r.amount_refunded_cents)
+          }))
+        );
 
         await client.query(
           'UPDATE payment_sessions SET status = $2, updated_at = now() WHERE id = $1',
@@ -4581,6 +4618,31 @@ export class PostgresDataStore implements DataStore {
       }
     } catch (error) {
       await client.query('ROLLBACK');
+      const pgCode = (error as { code?: string }).code;
+      if (pgCode === '23505') {
+        const existing = await this.pool.query<{ id: string }>(
+          `
+          SELECT id
+          FROM payment_attempts
+          WHERE payment_session_id = $1 AND user_id = $2 AND idempotency_key = $3
+          LIMIT 1
+          `,
+          [input.sessionId, input.userId, input.idempotencyKey]
+        );
+        if (existing.rows[0]) {
+          const replaySession = await this.getPaymentSession(input.sessionId);
+          if (replaySession) {
+            const replayAttempt =
+              replaySession.attempts.find((a) => a.id === existing.rows[0].id) ??
+              replaySession.attempts[0];
+            return {
+              session: replaySession,
+              attempt: replayAttempt,
+              idempotentReplay: true
+            };
+          }
+        }
+      }
       throw error;
     } finally {
       client.release();
@@ -4600,6 +4662,56 @@ export class PostgresDataStore implements DataStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+
+      const sessRes = await client.query<{
+        status: PaymentSessionStatus;
+        expires_at: Date | null;
+      }>(
+        'SELECT status, expires_at FROM payment_sessions WHERE id = $1 FOR UPDATE',
+        [input.sessionId]
+      );
+      const sess = sessRes.rows[0];
+      if (!sess) {
+        throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+      }
+
+      if (input.idempotencyKey) {
+        const existingRefund = await client.query<{ id: string }>(
+          `
+          SELECT id
+          FROM payment_refunds
+          WHERE payment_session_id = $1 AND user_id = $2 AND idempotency_key = $3
+          LIMIT 1
+          `,
+          [input.sessionId, input.targetUserId, input.idempotencyKey]
+        );
+        if (existingRefund.rows[0]) {
+          await client.query('COMMIT');
+          const replaySession = await this.getPaymentSession(input.sessionId);
+          if (!replaySession) {
+            throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+          }
+          return replaySession;
+        }
+      }
+
+      if (['CANCELLED', 'EXPIRED', 'REFUNDED'].includes(sess.status)) {
+        throw new AppError(
+          `Refunds cannot be processed while payment session status is ${sess.status}.`,
+          409,
+          'CANNOT_REFUND_SESSION'
+        );
+      }
+
+      if (
+        !NON_EXPIRABLE_PAYMENT_STATUSES.includes(sess.status) &&
+        sess.expires_at &&
+        sess.expires_at.getTime() <= Date.now()
+      ) {
+        await this.expireSinglePaymentSessionInTx(client, input.sessionId);
+        await client.query('COMMIT');
+        throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
+      }
 
       const allocRes = await client.query<{
         id: string;
@@ -4661,14 +4773,24 @@ export class PostgresDataStore implements DataStore {
         amountCents: refundAmount,
         originalTransactionRef: attempt.transaction_reference
       });
+      if (simRefund.status !== 'COMPLETED') {
+        throw new AppError(
+          simRefund.status === 'FAILED'
+            ? 'Simulated refund failed; no refundable balance was altered.'
+            : `Unsupported refund status "${String(simRefund.status)}" returned by payment provider.`,
+          simRefund.status === 'FAILED' ? 502 : 400,
+          'INVALID_REFUND_STATUS'
+        );
+      }
 
       await client.query(
         `
         INSERT INTO payment_refunds (
           payment_session_id, allocation_id, user_id, payment_attempt_id,
-          initiated_by_user_id, amount_cents, reason, status, transaction_reference, is_simulated
+          initiated_by_user_id, amount_cents, reason, status, transaction_reference,
+          idempotency_key, is_simulated
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
         `,
         [
           input.sessionId,
@@ -4679,7 +4801,8 @@ export class PostgresDataStore implements DataStore {
           refundAmount,
           input.reason,
           simRefund.status,
-          simRefund.transactionReference
+          simRefund.transactionReference,
+          input.idempotencyKey ?? null
         ]
       );
 
@@ -4700,9 +4823,9 @@ export class PostgresDataStore implements DataStore {
         `
         INSERT INTO payment_ledger_entries (
           payment_session_id, user_id, payment_attempt_id, event_type,
-          amount_cents, transaction_reference, status, notes, is_simulated
+          amount_cents, transaction_reference, status, idempotency_key, notes, is_simulated
         )
-        VALUES ($1, $2, $3, 'PAYMENT_REFUNDED', $4, $5, 'REFUNDED', $6, true)
+        VALUES ($1, $2, $3, 'PAYMENT_REFUNDED', $4, $5, 'REFUNDED', $6, $7, true)
         `,
         [
           input.sessionId,
@@ -4710,13 +4833,36 @@ export class PostgresDataStore implements DataStore {
           attempt.id,
           refundAmount,
           simRefund.transactionReference,
+          input.idempotencyKey ?? null,
           `Simulated refund: ${input.reason} (no real bank/UPI transfer).`
         ]
       );
 
-      await client.query('UPDATE payment_sessions SET updated_at = now() WHERE id = $1', [
-        input.sessionId
-      ]);
+      const allAllocsRes = await client.query<{
+        amount_owed_cents: string | number;
+        amount_paid_cents: string | number;
+        amount_refunded_cents: string | number;
+      }>(
+        `
+        SELECT amount_owed_cents, amount_paid_cents, amount_refunded_cents
+        FROM payment_allocations
+        WHERE payment_session_id = $1
+        FOR UPDATE
+        `,
+        [input.sessionId]
+      );
+      const nextSessionStatus = derivePaymentSessionStatusAfterRefund(
+        allAllocsRes.rows.map((r) => ({
+          amountOwedCents: Number(r.amount_owed_cents),
+          amountPaidCents: Number(r.amount_paid_cents),
+          amountRefundedCents: Number(r.amount_refunded_cents)
+        }))
+      );
+
+      await client.query(
+        'UPDATE payment_sessions SET status = $2, updated_at = now() WHERE id = $1',
+        [input.sessionId, nextSessionStatus]
+      );
 
       await client.query('COMMIT');
     } catch (error) {
@@ -4738,20 +4884,28 @@ export class PostgresDataStore implements DataStore {
     try {
       await client.query('BEGIN');
 
-      const sessRes = await client.query<{ status: PaymentSessionStatus }>(
-        'SELECT status FROM payment_sessions WHERE id = $1 FOR UPDATE',
+      const sessRes = await client.query<{
+        status: PaymentSessionStatus;
+        expires_at: Date | null;
+      }>(
+        'SELECT status, expires_at FROM payment_sessions WHERE id = $1 FOR UPDATE',
         [input.sessionId]
       );
       const sess = sessRes.rows[0];
       if (!sess) {
         throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
       }
-      if (['PAID', 'CANCELLED', 'EXPIRED'].includes(sess.status)) {
+      if (NON_EXPIRABLE_PAYMENT_STATUSES.includes(sess.status)) {
         throw new AppError(
           `Cannot cancel payment session in ${sess.status} state.`,
           409,
           'CANNOT_CANCEL_SESSION'
         );
+      }
+      if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
+        await this.expireSinglePaymentSessionInTx(client, input.sessionId);
+        await client.query('COMMIT');
+        throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
       }
 
       const allocsRes = await client.query<{
@@ -4765,6 +4919,16 @@ export class PostgresDataStore implements DataStore {
         'SELECT * FROM payment_allocations WHERE payment_session_id = $1 FOR UPDATE',
         [input.sessionId]
       );
+
+      const pendingSimRefunds: Array<{
+        allocId: string;
+        userId: string;
+        attemptId: string;
+        paid: number;
+        refundable: number;
+        transactionReference: string;
+        status: 'COMPLETED';
+      }> = [];
 
       for (const alloc of allocsRes.rows) {
         const paid = Number(alloc.amount_paid_cents);
@@ -4791,53 +4955,80 @@ export class PostgresDataStore implements DataStore {
               amountCents: refundable,
               originalTransactionRef: attempt.transaction_reference
             });
-            await client.query(
-              `
-              INSERT INTO payment_refunds (
-                payment_session_id, allocation_id, user_id, payment_attempt_id,
-                initiated_by_user_id, amount_cents, reason, status, transaction_reference, is_simulated
-              )
-              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
-              `,
-              [
-                input.sessionId,
-                alloc.id,
-                alloc.user_id,
-                attempt.id,
-                input.actorUserId,
-                refundable,
-                input.reason || 'Session cancelled after partial payment',
-                simRefund.status,
-                simRefund.transactionReference
-              ]
-            );
-            await client.query(
-              `
-              UPDATE payment_allocations
-              SET amount_refunded_cents = $2, payment_status = 'REFUNDED', updated_at = now()
-              WHERE id = $1
-              `,
-              [alloc.id, paid, ]
-            );
-            await client.query(
-              `
-              INSERT INTO payment_ledger_entries (
-                payment_session_id, user_id, payment_attempt_id, event_type,
-                amount_cents, transaction_reference, status, notes, is_simulated
-              )
-              VALUES ($1, $2, $3, 'PAYMENT_REFUNDED', $4, $5, 'REFUNDED', $6, true)
-              `,
-              [
-                input.sessionId,
-                alloc.user_id,
-                attempt.id,
-                refundable,
-                simRefund.transactionReference,
-                `Auto-refund on session cancellation: ${input.reason}`
-              ]
-            );
+            if (simRefund.status !== 'COMPLETED') {
+              throw new AppError(
+                simRefund.status === 'FAILED'
+                  ? 'Simulated cancellation refund failed; session remains active.'
+                  : `Unsupported refund status "${String(simRefund.status)}" returned by payment provider.`,
+                simRefund.status === 'FAILED' ? 502 : 400,
+                'INVALID_REFUND_STATUS'
+              );
+            }
+            pendingSimRefunds.push({
+              allocId: alloc.id,
+              userId: alloc.user_id,
+              attemptId: attempt.id,
+              paid,
+              refundable,
+              transactionReference: simRefund.transactionReference,
+              status: 'COMPLETED'
+            });
           }
-        } else if (['PENDING', 'FAILED'].includes(alloc.payment_status)) {
+        }
+      }
+
+      for (const r of pendingSimRefunds) {
+        await client.query(
+          `
+          INSERT INTO payment_refunds (
+            payment_session_id, allocation_id, user_id, payment_attempt_id,
+            initiated_by_user_id, amount_cents, reason, status, transaction_reference, is_simulated
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
+          `,
+          [
+            input.sessionId,
+            r.allocId,
+            r.userId,
+            r.attemptId,
+            input.actorUserId,
+            r.refundable,
+            input.reason || 'Session cancelled after partial payment',
+            r.status,
+            r.transactionReference
+          ]
+        );
+        await client.query(
+          `
+          UPDATE payment_allocations
+          SET amount_refunded_cents = $2, payment_status = 'REFUNDED', updated_at = now()
+          WHERE id = $1
+          `,
+          [r.allocId, r.paid]
+        );
+        await client.query(
+          `
+          INSERT INTO payment_ledger_entries (
+            payment_session_id, user_id, payment_attempt_id, event_type,
+            amount_cents, transaction_reference, status, notes, is_simulated
+          )
+          VALUES ($1, $2, $3, 'PAYMENT_REFUNDED', $4, $5, 'REFUNDED', $6, true)
+          `,
+          [
+            input.sessionId,
+            r.userId,
+            r.attemptId,
+            r.refundable,
+            r.transactionReference,
+            `Auto-refund on session cancellation: ${input.reason}`
+          ]
+        );
+      }
+
+      for (const alloc of allocsRes.rows) {
+        const paid = Number(alloc.amount_paid_cents);
+        const refunded = Number(alloc.amount_refunded_cents);
+        if (paid - refunded <= 0 && ['PENDING', 'FAILED'].includes(alloc.payment_status)) {
           await client.query(
             "UPDATE payment_allocations SET payment_status = 'CANCELLED', updated_at = now() WHERE id = $1",
             [alloc.id]
@@ -4882,83 +5073,108 @@ export class PostgresDataStore implements DataStore {
   public async createPaymentReminder(
     input: CreatePaymentReminderInput
   ): Promise<PaymentReminderDto> {
-    const sessRes = await this.pool.query<{ status: PaymentSessionStatus }>(
-      'SELECT status FROM payment_sessions WHERE id = $1 LIMIT 1',
-      [input.sessionId]
-    );
-    const sess = sessRes.rows[0];
-    if (!sess) {
-      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
-    }
-    if (['PAID', 'CANCELLED', 'EXPIRED'].includes(sess.status)) {
-      throw new AppError(
-        `Reminders cannot be sent while session is ${sess.status}.`,
-        409,
-        'SESSION_NOT_AWAITING_PAYMENT'
+    const client = await this.pool.connect();
+    let reminderId = '';
+    let reminderCreatedAt: Date | string = new Date();
+    let outstanding = 0;
+
+    try {
+      await client.query('BEGIN');
+
+      const sessRes = await client.query<{
+        status: PaymentSessionStatus;
+        expires_at: Date | null;
+      }>('SELECT status, expires_at FROM payment_sessions WHERE id = $1 FOR UPDATE', [
+        input.sessionId
+      ]);
+      const sess = sessRes.rows[0];
+      if (!sess) {
+        throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+      }
+      if (NON_EXPIRABLE_PAYMENT_STATUSES.includes(sess.status)) {
+        throw new AppError(
+          `Reminders cannot be sent while session is ${sess.status}.`,
+          409,
+          'SESSION_NOT_AWAITING_PAYMENT'
+        );
+      }
+      if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
+        await this.expireSinglePaymentSessionInTx(client, input.sessionId);
+        await client.query('COMMIT');
+        throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
+      }
+
+      const allocRes = await client.query<{
+        amount_owed_cents: string | number;
+        amount_paid_cents: string | number;
+      }>(
+        `
+        SELECT amount_owed_cents, amount_paid_cents
+        FROM payment_allocations
+        WHERE payment_session_id = $1 AND user_id = $2
+        LIMIT 1
+        `,
+        [input.sessionId, input.targetUserId]
       );
-    }
+      const alloc = allocRes.rows[0];
+      if (!alloc) {
+        throw new AppError('Participant allocation not found.', 404, 'ALLOCATION_NOT_FOUND');
+      }
 
-    const allocRes = await this.pool.query<{
-      amount_owed_cents: string | number;
-      amount_paid_cents: string | number;
-    }>(
-      `
-      SELECT amount_owed_cents, amount_paid_cents
-      FROM payment_allocations
-      WHERE payment_session_id = $1 AND user_id = $2
-      LIMIT 1
-      `,
-      [input.sessionId, input.targetUserId]
-    );
-    const alloc = allocRes.rows[0];
-    if (!alloc) {
-      throw new AppError('Participant allocation not found.', 404, 'ALLOCATION_NOT_FOUND');
-    }
-
-    const outstanding = Math.max(
-      0,
-      Number(alloc.amount_owed_cents) - Number(alloc.amount_paid_cents)
-    );
-    if (outstanding <= 0) {
-      throw new AppError(
-        'Participant has no outstanding balance to remind.',
-        400,
-        'NO_OUTSTANDING_OBLIGATION'
+      outstanding = Math.max(
+        0,
+        Number(alloc.amount_owed_cents) - Number(alloc.amount_paid_cents)
       );
-    }
+      if (outstanding <= 0) {
+        throw new AppError(
+          'Participant has no outstanding balance to remind.',
+          400,
+          'NO_OUTSTANDING_OBLIGATION'
+        );
+      }
 
-    const cooldownRes = await this.pool.query<{ created_at: Date }>(
-      `
-      SELECT created_at
-      FROM payment_reminders
-      WHERE payment_session_id = $1 AND target_user_id = $2
-      ORDER BY created_at DESC
-      LIMIT 1
-      `,
-      [input.sessionId, input.targetUserId]
-    );
-    const last = cooldownRes.rows[0];
-    if (last && Date.now() - last.created_at.getTime() < 60_000) {
-      throw new AppError(
-        'A reminder was already sent to this participant within the last 60 seconds.',
-        429,
-        'REMINDER_COOLDOWN_ACTIVE'
+      const cooldownRes = await client.query<{ created_at: Date }>(
+        `
+        SELECT created_at
+        FROM payment_reminders
+        WHERE payment_session_id = $1 AND target_user_id = $2
+        ORDER BY created_at DESC
+        LIMIT 1
+        `,
+        [input.sessionId, input.targetUserId]
       );
-    }
+      const last = cooldownRes.rows[0];
+      if (last && Date.now() - last.created_at.getTime() < 60_000) {
+        throw new AppError(
+          'A reminder was already sent to this participant within the last 60 seconds.',
+          429,
+          'REMINDER_COOLDOWN_ACTIVE'
+        );
+      }
 
-    const insRes = await this.pool.query<{
-      id: string;
-      created_at: Date;
-    }>(
-      `
-      INSERT INTO payment_reminders (
-        payment_session_id, target_user_id, sent_by_user_id, outstanding_cents, message, channel
-      )
-      VALUES ($1, $2, $3, $4, $5, 'IN_APP_ONLY')
-      RETURNING id, created_at
-      `,
-      [input.sessionId, input.targetUserId, input.sentByUserId, outstanding, input.message]
-    );
+      const insRes = await client.query<{
+        id: string;
+        created_at: Date;
+      }>(
+        `
+        INSERT INTO payment_reminders (
+          payment_session_id, target_user_id, sent_by_user_id, outstanding_cents, message, channel
+        )
+        VALUES ($1, $2, $3, $4, $5, 'IN_APP_ONLY')
+        RETURNING id, created_at
+        `,
+        [input.sessionId, input.targetUserId, input.sentByUserId, outstanding, input.message]
+      );
+      reminderId = insRes.rows[0].id;
+      reminderCreatedAt = insRes.rows[0].created_at;
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
 
     const namesRes = await this.pool.query<{
       user_id: string;
@@ -4970,7 +5186,7 @@ export class PostgresDataStore implements DataStore {
     const nameMap = new Map(namesRes.rows.map((r) => [r.user_id, r.full_name]));
 
     return {
-      id: insRes.rows[0].id,
+      id: reminderId,
       paymentSessionId: input.sessionId,
       targetUserId: input.targetUserId,
       targetUserName: nameMap.get(input.targetUserId) ?? 'Member',
@@ -4979,7 +5195,61 @@ export class PostgresDataStore implements DataStore {
       outstandingCents: outstanding,
       message: input.message,
       channel: 'IN_APP_ONLY',
-      createdAt: toIso(insRes.rows[0].created_at)
+      createdAt: toIso(reminderCreatedAt)
     };
+  }
+
+  public async materializeExpiredSessions(): Promise<{
+    expiredPaymentSessions: number;
+    closedVotingSessions: number;
+  }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const expiredPayRes = await client.query<{ id: string }>(
+        `
+        UPDATE payment_sessions
+        SET status = 'EXPIRED', updated_at = now()
+        WHERE status IN ('CREATED', 'ALLOCATED', 'AWAITING_PAYMENT', 'PARTIALLY_PAID')
+          AND expires_at IS NOT NULL
+          AND expires_at <= now()
+        RETURNING id
+        `
+      );
+      if (expiredPayRes.rows.length > 0) {
+        const ids = expiredPayRes.rows.map((r) => r.id);
+        await client.query(
+          `
+          UPDATE payment_allocations
+          SET payment_status = 'CANCELLED', updated_at = now()
+          WHERE payment_session_id = ANY($1::uuid[]) AND payment_status IN ('PENDING', 'FAILED')
+          `,
+          [ids]
+        );
+      }
+
+      const closedVoteRes = await client.query<{ id: string }>(
+        `
+        UPDATE voting_sessions
+        SET status = 'CLOSED', closed_at = COALESCE(closed_at, closes_at)
+        WHERE status = 'OPEN'
+          AND closes_at IS NOT NULL
+          AND closes_at <= now()
+        RETURNING id
+        `
+      );
+
+      await client.query('COMMIT');
+      return {
+        expiredPaymentSessions: expiredPayRes.rows.length,
+        closedVotingSessions: closedVoteRes.rows.length
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }

@@ -49,7 +49,10 @@ import { AppError } from '../utils/apiResponse.js';
 import {
   buildPaymentReconciliation,
   deriveDiningVotingState,
+  derivePaymentSessionStatusAfterRefund,
   inferDietaryStyleFromProfile,
+  isPaymentSessionExpired,
+  NON_EXPIRABLE_PAYMENT_STATUSES,
   VALID_ORDER_TRANSITIONS,
   type AddDeliveryTrackingEventInput,
   type AddOrderCartItemInput,
@@ -199,6 +202,10 @@ interface MemoryGroupOrder {
   updatedAt: string;
 }
 
+interface MemoryPaymentRefund extends PaymentRefundDto {
+  idempotencyKey?: string;
+}
+
 interface MemoryPaymentSession {
   id: string;
   orderId: string;
@@ -214,7 +221,7 @@ interface MemoryPaymentSession {
   allocations: PaymentAllocationDto[];
   attempts: PaymentAttemptDto[];
   ledgerEntries: PaymentLedgerEntryDto[];
-  refunds: PaymentRefundDto[];
+  refunds: MemoryPaymentRefund[];
   reminders: PaymentReminderDto[];
   createdAt: string;
   updatedAt: string;
@@ -925,7 +932,11 @@ export class InMemoryTestStore implements DataStore {
     const isExpired = Boolean(
       session.closesAt && new Date(session.closesAt).getTime() <= Date.now()
     );
-    if (session.status === 'CLOSED' || isExpired) {
+    if (session.status === 'OPEN' && isExpired) {
+      session.status = 'CLOSED';
+      session.closedAt = session.closedAt ?? session.closesAt!;
+    }
+    if (session.status === 'CLOSED') {
       throw new AppError('This voting session is closed.', 400, 'VOTING_SESSION_CLOSED');
     }
 
@@ -952,8 +963,12 @@ export class InMemoryTestStore implements DataStore {
   ): Promise<VotingSessionDto | null> {
     const session = this.votingSessions.get(votingSessionId);
     if (!session || session.groupId !== groupId) return null;
+    const isExpired = Boolean(
+      session.closesAt && new Date(session.closesAt).getTime() <= Date.now()
+    );
     session.status = 'CLOSED';
-    session.closedAt = session.closedAt ?? new Date().toISOString();
+    session.closedAt =
+      session.closedAt ?? (isExpired ? session.closesAt! : new Date().toISOString());
     return this.toVotingSessionDto(session, viewerUserId);
   }
 
@@ -1794,18 +1809,35 @@ export class InMemoryTestStore implements DataStore {
   // Part 6: SquadPay Sessions, Allocations, Ledger, Refunds & Reminders
   // ==========================================
 
+  private materializeSinglePaymentExpiration(
+    session: MemoryPaymentSession,
+    nowIso = new Date().toISOString()
+  ): boolean {
+    if (!isPaymentSessionExpired(session.status, session.expiresAt)) {
+      return false;
+    }
+    session.status = 'EXPIRED';
+    session.updatedAt = nowIso;
+    for (const alloc of session.allocations) {
+      if (['PENDING', 'FAILED'].includes(alloc.paymentStatus)) {
+        alloc.paymentStatus = 'CANCELLED';
+        alloc.outstandingCents = 0;
+        alloc.updatedAt = nowIso;
+      }
+    }
+    return true;
+  }
+
   private toPaymentSessionDto(session: MemoryPaymentSession): PaymentSessionDto {
     const group = this.groups.get(session.groupId);
-    const isExpired = Boolean(
-      session.expiresAt &&
-        new Date(session.expiresAt).getTime() <= Date.now() &&
-        !['PAID', 'CANCELLED', 'EXPIRED'].includes(session.status)
-    );
+    const isExpired = isPaymentSessionExpired(session.status, session.expiresAt);
     const effectiveStatus: PaymentSessionStatus = isExpired ? 'EXPIRED' : session.status;
     const allocations = session.allocations.map((a) => ({
       ...a,
       outstandingCents:
-        effectiveStatus === 'CANCELLED' || effectiveStatus === 'EXPIRED'
+        effectiveStatus === 'CANCELLED' ||
+        effectiveStatus === 'EXPIRED' ||
+        effectiveStatus === 'REFUNDED'
           ? 0
           : Math.max(0, a.amountOwedCents - a.amountPaidCents),
       lineItems: a.lineItems.map((i) => ({ ...i }))
@@ -1827,11 +1859,11 @@ export class InMemoryTestStore implements DataStore {
       totalAmountCents: session.totalAmountCents,
       expiresAt: session.expiresAt,
       isExpired,
-      orderSnapshot: { ...session.orderSnapshot },
+      orderSnapshot: structuredClone(session.orderSnapshot),
       allocations,
       attempts: session.attempts.map((a) => ({ ...a })),
       ledgerEntries: session.ledgerEntries.map((l) => ({ ...l })),
-      refunds: session.refunds.map((r) => ({ ...r })),
+      refunds: session.refunds.map(({ idempotencyKey: _ik, ...r }) => ({ ...r })),
       reminders: session.reminders.map((r) => ({ ...r })),
       reconciliation: buildPaymentReconciliation(session.totalAmountCents, allocations),
       createdAt: session.createdAt,
@@ -1842,11 +1874,11 @@ export class InMemoryTestStore implements DataStore {
   public async createPaymentSession(
     input: CreatePaymentSessionInput
   ): Promise<PaymentSessionDto> {
+    const now = new Date().toISOString();
     for (const existing of this.paymentSessions.values()) {
-      if (
-        existing.orderId === input.orderId &&
-        !['CANCELLED', 'EXPIRED'].includes(existing.status)
-      ) {
+      if (existing.orderId !== input.orderId) continue;
+      this.materializeSinglePaymentExpiration(existing, now);
+      if (!['CANCELLED', 'EXPIRED', 'REFUNDED'].includes(existing.status)) {
         throw new AppError(
           'An active or completed payment session already exists for this order.',
           409,
@@ -1854,8 +1886,6 @@ export class InMemoryTestStore implements DataStore {
         );
       }
     }
-
-    const now = new Date().toISOString();
     const sessionId = crypto.randomUUID();
     const allocations: PaymentAllocationDto[] = input.allocations.map((a) => ({
       id: crypto.randomUUID(),
@@ -1953,7 +1983,12 @@ export class InMemoryTestStore implements DataStore {
     const all = Array.from(this.paymentSessions.values())
       .filter((s) => s.orderId === orderId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const active = all.find((s) => !['CANCELLED', 'EXPIRED'].includes(s.status)) ?? all[0];
+    const active =
+      all.find(
+        (s) =>
+          !['CANCELLED', 'EXPIRED', 'REFUNDED'].includes(s.status) &&
+          !isPaymentSessionExpired(s.status, s.expiresAt)
+      ) ?? all[0];
     return active ? this.toPaymentSessionDto(active) : null;
   }
 
@@ -1965,17 +2000,16 @@ export class InMemoryTestStore implements DataStore {
       throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
     }
 
-    if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
-      session.status = 'EXPIRED';
-      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
-    }
-
     if (!['CREATED', 'ALLOCATED', 'AWAITING_PAYMENT'].includes(session.status)) {
       throw new AppError(
         `Cannot change payment strategy while session status is ${session.status}.`,
         409,
         'STRATEGY_LOCKED_AFTER_PAYMENT'
       );
+    }
+
+    if (this.materializeSinglePaymentExpiration(session)) {
+      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
     }
 
     if (session.attempts.some((a) => a.status === 'SUCCEEDED')) {
@@ -2061,17 +2095,16 @@ export class InMemoryTestStore implements DataStore {
       };
     }
 
-    if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
-      session.status = 'EXPIRED';
-      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
-    }
-
     if (!['ALLOCATED', 'AWAITING_PAYMENT', 'PARTIALLY_PAID'].includes(session.status)) {
       throw new AppError(
         `Cannot initiate payment while session status is ${session.status}.`,
         409,
         'PAYMENT_SESSION_NOT_PAYABLE'
       );
+    }
+
+    if (this.materializeSinglePaymentExpiration(session)) {
+      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
     }
 
     const allocation = session.allocations.find((a) => a.userId === input.userId);
@@ -2183,12 +2216,7 @@ export class InMemoryTestStore implements DataStore {
       });
     }
 
-    const payableAllocs = session.allocations.filter((a) => a.amountOwedCents > 0);
-    const allPaid =
-      payableAllocs.length > 0 && payableAllocs.every((a) => a.paymentStatus === 'PAID');
-    const anyPaid = payableAllocs.some((a) => a.amountPaidCents > 0);
-
-    session.status = allPaid ? 'PAID' : anyPaid ? 'PARTIALLY_PAID' : 'AWAITING_PAYMENT';
+    session.status = derivePaymentSessionStatusAfterRefund(session.allocations);
     session.updatedAt = now;
 
     return {
@@ -2204,6 +2232,27 @@ export class InMemoryTestStore implements DataStore {
     const session = this.paymentSessions.get(input.sessionId);
     if (!session) {
       throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+
+    if (input.idempotencyKey) {
+      const existingRefund = session.refunds.find(
+        (r) => r.userId === input.targetUserId && r.idempotencyKey === input.idempotencyKey
+      );
+      if (existingRefund) {
+        return this.toPaymentSessionDto(session);
+      }
+    }
+
+    if (['CANCELLED', 'EXPIRED', 'REFUNDED'].includes(session.status)) {
+      throw new AppError(
+        `Refunds cannot be processed while payment session status is ${session.status}.`,
+        409,
+        'CANNOT_REFUND_SESSION'
+      );
+    }
+
+    if (this.materializeSinglePaymentExpiration(session)) {
+      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
     }
 
     const allocation = session.allocations.find((a) => a.userId === input.targetUserId);
@@ -2240,6 +2289,16 @@ export class InMemoryTestStore implements DataStore {
       amountCents: refundAmount,
       originalTransactionRef: succeededAttempt.transactionReference
     });
+    if (simRefund.status !== 'COMPLETED') {
+      throw new AppError(
+        simRefund.status === 'FAILED'
+          ? 'Simulated refund failed; no refundable balance was altered.'
+          : `Unsupported refund status "${String(simRefund.status)}" returned by payment provider.`,
+        simRefund.status === 'FAILED' ? 502 : 400,
+        'INVALID_REFUND_STATUS'
+      );
+    }
+
     const now = new Date().toISOString();
 
     session.refunds.unshift({
@@ -2255,6 +2314,7 @@ export class InMemoryTestStore implements DataStore {
       reason: input.reason,
       status: simRefund.status,
       transactionReference: simRefund.transactionReference,
+      idempotencyKey: input.idempotencyKey,
       isSimulated: true,
       createdAt: now
     });
@@ -2277,12 +2337,13 @@ export class InMemoryTestStore implements DataStore {
       currency: 'USD',
       transactionReference: simRefund.transactionReference,
       status: 'REFUNDED',
-      idempotencyKey: null,
+      idempotencyKey: input.idempotencyKey ?? null,
       notes: `Simulated refund: ${input.reason} (no real bank/UPI transfer).`,
       isSimulated: true,
       createdAt: now
     });
 
+    session.status = derivePaymentSessionStatusAfterRefund(session.allocations);
     session.updatedAt = now;
     return this.toPaymentSessionDto(session);
   }
@@ -2294,15 +2355,26 @@ export class InMemoryTestStore implements DataStore {
     if (!session) {
       throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
     }
-    if (['PAID', 'CANCELLED', 'EXPIRED'].includes(session.status)) {
+    if (NON_EXPIRABLE_PAYMENT_STATUSES.includes(session.status)) {
       throw new AppError(
         `Cannot cancel payment session in ${session.status} state.`,
         409,
         'CANNOT_CANCEL_SESSION'
       );
     }
+    if (this.materializeSinglePaymentExpiration(session)) {
+      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
+    }
 
     const now = new Date().toISOString();
+    const pendingSimRefunds: Array<{
+      allocation: PaymentAllocationDto;
+      attempt: PaymentAttemptDto;
+      refundable: number;
+      transactionReference: string;
+      status: 'COMPLETED';
+    }> = [];
+
     for (const allocation of session.allocations) {
       const refundable = allocation.amountPaidCents - allocation.amountRefundedCents;
       if (refundable > 0) {
@@ -2315,44 +2387,69 @@ export class InMemoryTestStore implements DataStore {
             amountCents: refundable,
             originalTransactionRef: attempt.transactionReference
           });
-          session.refunds.unshift({
-            id: crypto.randomUUID(),
-            paymentSessionId: session.id,
-            allocationId: allocation.id,
-            userId: allocation.userId,
-            userName: allocation.fullName,
-            paymentAttemptId: attempt.id,
-            initiatedByUserId: input.actorUserId,
-            amountCents: refundable,
-            currency: 'USD',
-            reason: input.reason || 'Session cancelled after partial payment',
-            status: simRefund.status,
+          if (simRefund.status !== 'COMPLETED') {
+            throw new AppError(
+              simRefund.status === 'FAILED'
+                ? 'Simulated cancellation refund failed; session remains active.'
+                : `Unsupported refund status "${String(simRefund.status)}" returned by payment provider.`,
+              simRefund.status === 'FAILED' ? 502 : 400,
+              'INVALID_REFUND_STATUS'
+            );
+          }
+          pendingSimRefunds.push({
+            allocation,
+            attempt,
+            refundable,
             transactionReference: simRefund.transactionReference,
-            isSimulated: true,
-            createdAt: now
-          });
-          allocation.amountRefundedCents += refundable;
-          allocation.paymentStatus = 'REFUNDED';
-          session.ledgerEntries.push({
-            id: crypto.randomUUID(),
-            paymentSessionId: session.id,
-            userId: allocation.userId,
-            userName: allocation.fullName,
-            paymentAttemptId: attempt.id,
-            eventType: 'PAYMENT_REFUNDED',
-            amountCents: refundable,
-            currency: 'USD',
-            transactionReference: simRefund.transactionReference,
-            status: 'REFUNDED',
-            idempotencyKey: null,
-            notes: `Auto-refund on session cancellation: ${input.reason}`,
-            isSimulated: true,
-            createdAt: now
+            status: 'COMPLETED'
           });
         }
-      } else if (['PENDING', 'FAILED'].includes(allocation.paymentStatus)) {
+      }
+    }
+
+    for (const r of pendingSimRefunds) {
+      session.refunds.unshift({
+        id: crypto.randomUUID(),
+        paymentSessionId: session.id,
+        allocationId: r.allocation.id,
+        userId: r.allocation.userId,
+        userName: r.allocation.fullName,
+        paymentAttemptId: r.attempt.id,
+        initiatedByUserId: input.actorUserId,
+        amountCents: r.refundable,
+        currency: 'USD',
+        reason: input.reason || 'Session cancelled after partial payment',
+        status: r.status,
+        transactionReference: r.transactionReference,
+        isSimulated: true,
+        createdAt: now
+      });
+      r.allocation.amountRefundedCents += r.refundable;
+      r.allocation.paymentStatus = 'REFUNDED';
+      r.allocation.updatedAt = now;
+      session.ledgerEntries.push({
+        id: crypto.randomUUID(),
+        paymentSessionId: session.id,
+        userId: r.allocation.userId,
+        userName: r.allocation.fullName,
+        paymentAttemptId: r.attempt.id,
+        eventType: 'PAYMENT_REFUNDED',
+        amountCents: r.refundable,
+        currency: 'USD',
+        transactionReference: r.transactionReference,
+        status: 'REFUNDED',
+        idempotencyKey: null,
+        notes: `Auto-refund on session cancellation: ${input.reason}`,
+        isSimulated: true,
+        createdAt: now
+      });
+    }
+
+    for (const allocation of session.allocations) {
+      if (['PENDING', 'FAILED'].includes(allocation.paymentStatus)) {
         allocation.paymentStatus = 'CANCELLED';
         allocation.outstandingCents = 0;
+        allocation.updatedAt = now;
         session.ledgerEntries.push({
           id: crypto.randomUUID(),
           paymentSessionId: session.id,
@@ -2370,7 +2467,6 @@ export class InMemoryTestStore implements DataStore {
           createdAt: now
         });
       }
-      allocation.updatedAt = now;
     }
 
     session.status = 'CANCELLED';
@@ -2385,12 +2481,15 @@ export class InMemoryTestStore implements DataStore {
     if (!session) {
       throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
     }
-    if (['PAID', 'CANCELLED', 'EXPIRED'].includes(session.status)) {
+    if (NON_EXPIRABLE_PAYMENT_STATUSES.includes(session.status)) {
       throw new AppError(
         `Reminders cannot be sent while session is ${session.status}.`,
         409,
         'SESSION_NOT_AWAITING_PAYMENT'
       );
+    }
+    if (this.materializeSinglePaymentExpiration(session)) {
+      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
     }
 
     const allocation = session.allocations.find((a) => a.userId === input.targetUserId);
@@ -2436,5 +2535,31 @@ export class InMemoryTestStore implements DataStore {
 
     session.reminders.unshift(reminder);
     return reminder;
+  }
+
+  public async materializeExpiredSessions(): Promise<{
+    expiredPaymentSessions: number;
+    closedVotingSessions: number;
+  }> {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    let expiredPaymentSessions = 0;
+    let closedVotingSessions = 0;
+
+    for (const ps of this.paymentSessions.values()) {
+      if (this.materializeSinglePaymentExpiration(ps, nowIso)) {
+        expiredPaymentSessions += 1;
+      }
+    }
+
+    for (const vs of this.votingSessions.values()) {
+      if (vs.status === 'OPEN' && vs.closesAt && new Date(vs.closesAt).getTime() <= nowMs) {
+        vs.status = 'CLOSED';
+        vs.closedAt = vs.closedAt ?? vs.closesAt;
+        closedVotingSessions += 1;
+      }
+    }
+
+    return { expiredPaymentSessions, closedVotingSessions };
   }
 }

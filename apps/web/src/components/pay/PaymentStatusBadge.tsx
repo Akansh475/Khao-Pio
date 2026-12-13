@@ -10,6 +10,8 @@ const SESSION_META: Record<PaymentSessionStatus, { label: string; tone: BadgeTon
   AWAITING_PAYMENT: { label: 'Awaiting Payment', tone: 'amber' },
   PARTIALLY_PAID: { label: 'Partially Paid', tone: 'amber' },
   PAID: { label: 'Paid (Simulated)', tone: 'sage' },
+  PARTIALLY_REFUNDED: { label: 'Partially Refunded (Demo)', tone: 'cobalt' },
+  REFUNDED: { label: 'Refunded (Demo)', tone: 'neutral' },
   CANCELLED: { label: 'Cancelled', tone: 'coral' },
   EXPIRED: { label: 'Expired', tone: 'coral' },
   FAILED: { label: 'Failed', tone: 'coral' }

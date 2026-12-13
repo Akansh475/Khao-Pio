@@ -106,7 +106,7 @@ export function OrderPayPage() {
     myGroupRole === 'HOST' ||
     order?.participants.some((p) => p.userId === user?.id && p.role === 'HOST') === true;
   const hasActiveSession =
-    session !== null && !['CANCELLED', 'EXPIRED'].includes(session.status);
+    session !== null && !['CANCELLED', 'EXPIRED', 'REFUNDED'].includes(session.status);
   const canCreateSession =
     order !== null &&
     ['PLACED', 'COMPLETED'].includes(order.status) &&

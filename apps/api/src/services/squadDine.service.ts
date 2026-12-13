@@ -348,6 +348,9 @@ export class SquadDineService {
       );
     }
 
+    const store = this.getStore();
+    await store.materializeExpiredSessions();
+
     if (
       plan.votingOutcome === 'TIE' &&
       plan.tiedShortlistItemIds.length > 0 &&
@@ -360,7 +363,6 @@ export class SquadDineService {
       );
     }
 
-    const store = this.getStore();
     const updated = await store.selectDiningPlanWinner(
       groupId,
       planId,

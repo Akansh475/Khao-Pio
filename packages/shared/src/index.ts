@@ -1082,6 +1082,8 @@ export type PaymentSessionStatus =
   | 'AWAITING_PAYMENT'
   | 'PARTIALLY_PAID'
   | 'PAID'
+  | 'PARTIALLY_REFUNDED'
+  | 'REFUNDED'
   | 'CANCELLED'
   | 'EXPIRED'
   | 'FAILED';
@@ -1306,6 +1308,7 @@ export interface CreatePaymentRefundPayload {
   targetUserId: string;
   amountCents?: number;
   reason: string;
+  idempotencyKey?: string;
 }
 
 export interface CreatePaymentReminderPayload {

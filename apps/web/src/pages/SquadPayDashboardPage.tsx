@@ -54,15 +54,18 @@ export function SquadPayDashboardPage() {
   }, [status, loadWorkspace]);
 
   const activeSessions = sessions.filter(
-    (s) => !['PAID', 'CANCELLED', 'EXPIRED'].includes(s.status)
+    (s) =>
+      !['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED', 'EXPIRED'].includes(
+        s.status
+      )
   );
   const settledSessions = sessions.filter((s) =>
-    ['PAID', 'CANCELLED', 'EXPIRED'].includes(s.status)
+    ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED', 'EXPIRED'].includes(s.status)
   );
 
   const activeOrderIds = new Set(
     sessions
-      .filter((s) => !['CANCELLED', 'EXPIRED'].includes(s.status))
+      .filter((s) => !['CANCELLED', 'EXPIRED', 'REFUNDED'].includes(s.status))
       .map((s) => s.orderId)
   );
   const ordersReadyForPay = orders.filter(
