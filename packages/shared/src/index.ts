@@ -792,6 +792,15 @@ export interface RecordDiningHandoffPayload {
   notes?: string;
 }
 
+export interface CreateOrderFromDiningPlanPayload {
+  title?: string;
+  fulfillmentType?: OrderFulfillmentType;
+  deliveryAddress?: string;
+  orderDeadline?: string;
+  maxIndividualBudget?: number | null;
+  instructions?: string;
+}
+
 export const DINING_TIME_SLOTS = [
   '12:00',
   '13:00',

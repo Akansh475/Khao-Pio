@@ -55,13 +55,6 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
     getStore,
     options.restaurantProvider
   );
-  const squadDineService = new SquadDineService(
-    getStore,
-    squadAiService,
-    votingService,
-    discoveryService,
-    aiProvider
-  );
   const orderMenuService = new OrderMenuService(getStore, discoveryService);
   const squadOrderService = new SquadOrderService(
     getStore,
@@ -69,6 +62,14 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
     discoveryService,
     orderMenuService,
     aiProvider
+  );
+  const squadDineService = new SquadDineService(
+    getStore,
+    squadAiService,
+    votingService,
+    discoveryService,
+    aiProvider,
+    (actorUserId, payload) => squadOrderService.createOrder(actorUserId, payload)
   );
   const squadPayService = new SquadPayService(
     getStore,

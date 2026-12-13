@@ -239,10 +239,13 @@ export class SquadOrderService {
       const member = memberByUserId.get(participant.userId);
       const user = member ? null : await store.findUserById(participant.userId);
       const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
-        orderMaxIndividualBudget: order.maxIndividualBudget,
-        participantBudgetLimit:
-          participant.budgetLimit ?? member?.maxIndividualBudget ?? null,
-        profileFoodBudget: user?.profile.foodBudget ?? null
+        orderMaxIndividualBudget: resolveParticipantEffectiveBudgetUsd({
+          orderMaxIndividualBudget: order.maxIndividualBudget,
+          participantBudgetLimit: participant.budgetLimit,
+          profileFoodBudget: user?.profile.foodBudget ?? null
+        }),
+        participantBudgetLimit: member?.maxIndividualBudget ?? null,
+        profileFoodBudget: null
       });
 
       if (

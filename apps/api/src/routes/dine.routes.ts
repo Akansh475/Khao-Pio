@@ -6,6 +6,7 @@ import { sendSuccess } from '../utils/apiResponse.js';
 import { parseWithSchema } from '../validators/common.validators.js';
 import {
   createDiningPlanSchema,
+  createOrderFromDiningPlanSchema,
   generateDiningShortlistSchema,
   recordDiningHandoffSchema,
   restaurantSearchQuerySchema,
@@ -219,6 +220,23 @@ export function createGroupDineRouter(
         input
       );
       sendSuccess(req, res, { plan });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/plans/:planId/create-order', async (req, res, next) => {
+    try {
+      const groupId = readGroupId(req.params);
+      const planId = readPlanId(req.params);
+      const input = parseWithSchema(createOrderFromDiningPlanSchema, req.body ?? {});
+      const result = await squadDineService.createOrderFromPlan(
+        groupId,
+        planId,
+        req.authUser!.userId,
+        input
+      );
+      sendSuccess(req, res, result, result.created ? 201 : 200);
     } catch (error) {
       next(error);
     }

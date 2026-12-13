@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
 import type {
   CreateDiningPlanPayload,
+  CreateGroupOrderPayload,
+  CreateOrderFromDiningPlanPayload,
   DiningPlanDto,
   GenerateDiningShortlistPayload,
+  GroupOrderDto,
   RecordDiningHandoffPayload,
   SelectDiningWinnerPayload,
   StartDiningVotePayload,
@@ -21,7 +24,11 @@ export class SquadDineService {
     private readonly squadAiService: SquadAiService,
     private readonly votingService: VotingService,
     private readonly discoveryService: RestaurantDiscoveryService,
-    private readonly aiProvider: AiProviderService = new AiProviderService()
+    private readonly aiProvider: AiProviderService = new AiProviderService(),
+    private readonly createGroupOrder?: (
+      actorUserId: string,
+      payload: CreateGroupOrderPayload
+    ) => Promise<GroupOrderDto>
   ) {}
 
   private async assertMembership(groupId: string, userId: string) {
@@ -411,5 +418,74 @@ export class SquadDineService {
       throw new AppError('Dining plan not found.', 404, 'DINING_PLAN_NOT_FOUND');
     }
     return updated;
+  }
+
+  public async createOrderFromPlan(
+    groupId: string,
+    planId: string,
+    actorUserId: string,
+    input: CreateOrderFromDiningPlanPayload = {}
+  ): Promise<{ order: GroupOrderDto; created: boolean }> {
+    await this.assertHost(groupId, actorUserId);
+    const plan = await this.getPlan(groupId, planId, actorUserId);
+    const store = this.getStore();
+
+    if (plan.linkedOrderId) {
+      const existingOrder = await store.getGroupOrder(plan.linkedOrderId);
+      if (existingOrder && existingOrder.status !== 'CANCELLED') {
+        return { order: existingOrder, created: false };
+      }
+    }
+
+    if (!plan.selectedItem) {
+      throw new AppError(
+        'Select or vote on a winning restaurant before creating a SquadOrder from this dining plan.',
+        400,
+        'NO_SELECTED_RESTAURANT'
+      );
+    }
+
+    if (!this.createGroupOrder) {
+      throw new AppError(
+        'SquadOrder creation bridge is unavailable.',
+        500,
+        'ORDER_BRIDGE_UNAVAILABLE'
+      );
+    }
+
+    const parsedPlanDate = Date.parse(`${plan.diningDate}T${plan.preferredTime}:00`);
+    const fallbackDeadline = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+    const derivedDeadline =
+      !Number.isNaN(parsedPlanDate) && parsedPlanDate > Date.now() + 15 * 60_000
+        ? new Date(parsedPlanDate).toISOString()
+        : fallbackDeadline;
+
+    const contextNotes = [
+      plan.occasion ? `Occasion: ${plan.occasion}` : '',
+      plan.additionalRequirements
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const fulfillmentType = input.fulfillmentType ?? 'PICKUP';
+    const order = await this.createGroupOrder(actorUserId, {
+      groupId: plan.groupId,
+      restaurantId: plan.selectedItem.restaurant.id,
+      diningPlanId: plan.id,
+      title: input.title?.trim() || `${plan.title} — Group Order`,
+      orderDeadline: input.orderDeadline ?? derivedDeadline,
+      fulfillmentType,
+      deliveryAddress:
+        input.deliveryAddress?.trim() ??
+        (fulfillmentType === 'PICKUP' ? plan.locationArea : ''),
+      maxIndividualBudget:
+        input.maxIndividualBudget !== undefined
+          ? input.maxIndividualBudget
+          : plan.maxBudgetPerPerson,
+      instructions: input.instructions?.trim() ?? contextNotes,
+      openImmediately: true
+    });
+
+    return { order, created: true };
   }
 }

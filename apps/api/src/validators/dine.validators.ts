@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalNullableBudgetSchema } from './common.validators.js';
 
 const dietaryStyleSchema = z.enum([
   'omnivore',
@@ -116,4 +117,13 @@ export const selectDiningWinnerSchema = z.object({
 export const recordDiningHandoffSchema = z.object({
   action: z.enum(['external_link_opened', 'contact_copied']),
   notes: z.string().trim().max(300).optional().default('')
+});
+
+export const createOrderFromDiningPlanSchema = z.object({
+  title: z.string().trim().min(2).max(140).optional(),
+  fulfillmentType: z.enum(['DELIVERY', 'PICKUP']).optional(),
+  deliveryAddress: z.string().trim().max(240).optional(),
+  orderDeadline: z.string().trim().min(10).optional(),
+  maxIndividualBudget: optionalNullableBudgetSchema,
+  instructions: z.string().trim().max(600).optional()
 });
