@@ -12,6 +12,7 @@ import {
   Sparkles,
   Trash2,
   UserMinus,
+  UtensilsCrossed,
   Vote
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -265,7 +266,18 @@ export function GroupDashboardPage() {
           </Button>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-            <Button to={`/groups/${group.id}/ai`} variant="primary" size="sm">
+            {isHost ? (
+              <Button to={`/groups/${group.id}/dine/new`} variant="primary" size="sm">
+                <UtensilsCrossed size={15} aria-hidden="true" />
+                Plan SquadDine
+              </Button>
+            ) : (
+              <Button to="/dine" variant="secondary" size="sm">
+                <UtensilsCrossed size={15} aria-hidden="true" />
+                SquadDine
+              </Button>
+            )}
+            <Button to={`/groups/${group.id}/ai`} variant={isHost ? 'secondary' : 'primary'} size="sm">
               <Sparkles size={15} aria-hidden="true" />
               SquadAI Decision
             </Button>

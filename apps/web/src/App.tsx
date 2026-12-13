@@ -5,6 +5,8 @@ import { GuestOnlyRoute, ProtectedRoute } from './components/auth/RouteGuards';
 import { PageShell } from './components/layout/PageShell';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
+import { CreateDiningPlanPage } from './pages/CreateDiningPlanPage';
+import { DiningPlanDetailPage } from './pages/DiningPlanDetailPage';
 import { GroupDashboardPage } from './pages/GroupDashboardPage';
 import { GroupPreferencesPage } from './pages/GroupPreferencesPage';
 import { GroupsPage } from './pages/GroupsPage';
@@ -17,7 +19,10 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RecommendationDetailPage } from './pages/RecommendationDetailPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { RestaurantDetailPage } from './pages/RestaurantDetailPage';
+import { RestaurantDiscoveryPage } from './pages/RestaurantDiscoveryPage';
 import { SquadAiDashboardPage } from './pages/SquadAiDashboardPage';
+import { SquadDineDashboardPage } from './pages/SquadDineDashboardPage';
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -44,7 +49,18 @@ export function AppRoutes() {
           <ScrollManager />
           <Routes>
             <Route path="/" element={<LandingPage />} />
-            {SQUAD_MODULES.map((mod) => (
+            <Route path="/dine" element={<SquadDineDashboardPage />} />
+            <Route path="/dine/discover" element={<RestaurantDiscoveryPage />} />
+            <Route path="/dine/restaurants/:restaurantId" element={<RestaurantDetailPage />} />
+            <Route
+              path="/dine/new"
+              element={
+                <ProtectedRoute>
+                  <CreateDiningPlanPage />
+                </ProtectedRoute>
+              }
+            />
+            {SQUAD_MODULES.filter((mod) => mod.id !== 'squad-dine').map((mod) => (
               <Route
                 key={mod.id}
                 path={mod.route}
@@ -122,6 +138,38 @@ export function AppRoutes() {
               element={
                 <ProtectedRoute>
                   <GroupVotingPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/dine/new"
+              element={
+                <ProtectedRoute>
+                  <CreateDiningPlanPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/dine/:planId"
+              element={
+                <ProtectedRoute>
+                  <DiningPlanDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/dine/:planId/results"
+              element={
+                <ProtectedRoute>
+                  <DiningPlanDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/dine/:planId/discover"
+              element={
+                <ProtectedRoute>
+                  <RestaurantDiscoveryPage />
                 </ProtectedRoute>
               }
             />
