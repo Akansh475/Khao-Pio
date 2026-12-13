@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Save,
   Settings,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -277,6 +278,14 @@ export function GroupDashboardPage() {
                 SquadDine
               </Button>
             )}
+            <Button
+              to={isHost ? `/groups/${group.id}/order/new` : '/order'}
+              variant="secondary"
+              size="sm"
+            >
+              <ShoppingBag size={15} aria-hidden="true" />
+              SquadOrder
+            </Button>
             <Button to={`/groups/${group.id}/ai`} variant={isHost ? 'secondary' : 'primary'} size="sm">
               <Sparkles size={15} aria-hidden="true" />
               SquadAI Decision

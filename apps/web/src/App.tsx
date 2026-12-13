@@ -6,8 +6,10 @@ import { PageShell } from './components/layout/PageShell';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { CreateDiningPlanPage } from './pages/CreateDiningPlanPage';
+import { CreateGroupOrderPage } from './pages/CreateGroupOrderPage';
 import { DiningPlanDetailPage } from './pages/DiningPlanDetailPage';
 import { GroupDashboardPage } from './pages/GroupDashboardPage';
+import { GroupOrderDetailPage } from './pages/GroupOrderDetailPage';
 import { GroupPreferencesPage } from './pages/GroupPreferencesPage';
 import { GroupsPage } from './pages/GroupsPage';
 import { GroupVotingPage } from './pages/GroupVotingPage';
@@ -16,6 +18,11 @@ import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModulePreviewPage } from './pages/ModulePreviewPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { OrderCostCheckoutPage } from './pages/OrderCostCheckoutPage';
+import { OrderMenuPage } from './pages/OrderMenuPage';
+import { OrderRestaurantDiscoveryPage } from './pages/OrderRestaurantDiscoveryPage';
+import { OrderSharedCartPage } from './pages/OrderSharedCartPage';
+import { OrderTrackingPage } from './pages/OrderTrackingPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RecommendationDetailPage } from './pages/RecommendationDetailPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -23,6 +30,7 @@ import { RestaurantDetailPage } from './pages/RestaurantDetailPage';
 import { RestaurantDiscoveryPage } from './pages/RestaurantDiscoveryPage';
 import { SquadAiDashboardPage } from './pages/SquadAiDashboardPage';
 import { SquadDineDashboardPage } from './pages/SquadDineDashboardPage';
+import { SquadOrderDashboardPage } from './pages/SquadOrderDashboardPage';
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -60,7 +68,59 @@ export function AppRoutes() {
                 </ProtectedRoute>
               }
             />
-            {SQUAD_MODULES.filter((mod) => mod.id !== 'squad-dine').map((mod) => (
+            <Route path="/order" element={<SquadOrderDashboardPage />} />
+            <Route path="/order/discover" element={<OrderRestaurantDiscoveryPage />} />
+            <Route
+              path="/order/new"
+              element={
+                <ProtectedRoute>
+                  <CreateGroupOrderPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/order/:orderId"
+              element={
+                <ProtectedRoute>
+                  <GroupOrderDetailPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/order/:orderId/menu"
+              element={
+                <ProtectedRoute>
+                  <OrderMenuPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/order/:orderId/cart"
+              element={
+                <ProtectedRoute>
+                  <OrderSharedCartPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/order/:orderId/checkout"
+              element={
+                <ProtectedRoute>
+                  <OrderCostCheckoutPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/order/:orderId/tracking"
+              element={
+                <ProtectedRoute>
+                  <OrderTrackingPage />
+                </ProtectedRoute>
+              }
+            />
+            {SQUAD_MODULES.filter(
+              (mod) => mod.id !== 'squad-dine' && mod.id !== 'squad-order'
+            ).map((mod) => (
               <Route
                 key={mod.id}
                 path={mod.route}
@@ -170,6 +230,14 @@ export function AppRoutes() {
               element={
                 <ProtectedRoute>
                   <RestaurantDiscoveryPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups/:groupId/order/new"
+              element={
+                <ProtectedRoute>
+                  <CreateGroupOrderPage />
                 </ProtectedRoute>
               }
             />
