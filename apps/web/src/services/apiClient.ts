@@ -7,6 +7,9 @@ import type {
   CreateGroupOrderPayload,
   CreateGroupPayload,
   CreateInvitationPayload,
+  CreatePaymentRefundPayload,
+  CreatePaymentReminderPayload,
+  CreatePaymentSessionPayload,
   CreateVotingSessionPayload,
   DeliveryTrackingEventDto,
   DiningCostEstimateDto,
@@ -31,6 +34,14 @@ import type {
   OrderFulfillmentType,
   OrderParticipantSummaryDto,
   OrderStatusHistoryDto,
+  PaymentAllocationDto,
+  PaymentAttemptDto,
+  PaymentLedgerEntryDto,
+  PaymentReconciliationDto,
+  PaymentRefundDto,
+  PaymentReminderDto,
+  PaymentSessionDto,
+  PaymentSplitStrategy,
   PlatformMetaData,
   RecommendationSessionDto,
   RecordDiningHandoffPayload,
@@ -41,6 +52,8 @@ import type {
   RestaurantSearchParams,
   RestaurantSearchResultDto,
   SelectDiningWinnerPayload,
+  SelectPaymentStrategyPayload,
+  SimulateCheckoutPayload,
   StartDiningVotePayload,
   UpdateDiningPlanPayload,
   UpdateGroupOrderPayload,
@@ -644,6 +657,138 @@ export const apiClient = {
       signal?: AbortSignal
     ): Promise<{ recommendations: OrderAiRecommendationResultDto }> {
       return fetchJson(`/groups/${groupId}/orders/recommendations`, { signal });
+    }
+  },
+  pay: {
+    listMySessions(
+      signal?: AbortSignal
+    ): Promise<{ sessions: PaymentSessionDto[]; demoNotice: string }> {
+      return fetchJson('/pay/sessions', { signal });
+    },
+    listGroupSessions(
+      groupId: string,
+      signal?: AbortSignal
+    ): Promise<{ sessions: PaymentSessionDto[]; demoNotice: string }> {
+      return fetchJson(`/groups/${groupId}/pay/sessions`, { signal });
+    },
+    getOrderPayment(
+      orderId: string,
+      signal?: AbortSignal
+    ): Promise<{
+      order: GroupOrderDto;
+      session: PaymentSessionDto | null;
+      demoNotice: string;
+    }> {
+      return fetchJson(`/pay/orders/${orderId}`, { signal });
+    },
+    createSession(
+      payload: CreatePaymentSessionPayload
+    ): Promise<{ session: PaymentSessionDto; demoNotice: string }> {
+      return fetchJson('/pay/sessions', { method: 'POST', body: payload });
+    },
+    getSession(
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<{ session: PaymentSessionDto; demoNotice: string }> {
+      return fetchJson(`/pay/sessions/${sessionId}`, { signal });
+    },
+    getAllocations(
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<{
+      sessionId: string;
+      splitStrategy: PaymentSplitStrategy;
+      allocationVersion: number;
+      totalAmountCents: number;
+      allocations: PaymentAllocationDto[];
+      myAllocation: PaymentAllocationDto | null;
+      reconciliation: PaymentReconciliationDto;
+      demoNotice: string;
+    }> {
+      return fetchJson(`/pay/sessions/${sessionId}/allocations`, { signal });
+    },
+    selectStrategy(
+      sessionId: string,
+      payload: SelectPaymentStrategyPayload
+    ): Promise<{ session: PaymentSessionDto; demoNotice: string }> {
+      return fetchJson(`/pay/sessions/${sessionId}/strategy`, {
+        method: 'POST',
+        body: payload
+      });
+    },
+    simulateCheckout(
+      sessionId: string,
+      payload: SimulateCheckoutPayload
+    ): Promise<{
+      session: PaymentSessionDto;
+      attempt: PaymentAttemptDto;
+      idempotentReplay: boolean;
+      demoNotice: string;
+    }> {
+      return fetchJson(`/pay/sessions/${sessionId}/checkout`, {
+        method: 'POST',
+        body: payload
+      });
+    },
+    cancelSession(
+      sessionId: string,
+      reason?: string
+    ): Promise<{ session: PaymentSessionDto; demoNotice: string }> {
+      return fetchJson(`/pay/sessions/${sessionId}/cancel`, {
+        method: 'POST',
+        body: reason ? { reason } : {}
+      });
+    },
+    listRefunds(
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<{
+      refunds: PaymentRefundDto[];
+      reconciliation: PaymentReconciliationDto;
+      demoNotice: string;
+    }> {
+      return fetchJson(`/pay/sessions/${sessionId}/refunds`, { signal });
+    },
+    createRefund(
+      sessionId: string,
+      payload: CreatePaymentRefundPayload
+    ): Promise<{ session: PaymentSessionDto; demoNotice: string }> {
+      return fetchJson(`/pay/sessions/${sessionId}/refunds`, {
+        method: 'POST',
+        body: payload
+      });
+    },
+    listReminders(
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<{
+      reminders: PaymentReminderDto[];
+      reconciliation: PaymentReconciliationDto;
+      demoNotice: string;
+    }> {
+      return fetchJson(`/pay/sessions/${sessionId}/reminders`, { signal });
+    },
+    createReminder(
+      sessionId: string,
+      payload: CreatePaymentReminderPayload
+    ): Promise<{ reminder: PaymentReminderDto; demoNotice: string }> {
+      return fetchJson(`/pay/sessions/${sessionId}/reminders`, {
+        method: 'POST',
+        body: payload
+      });
+    },
+    getLedger(
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<{
+      sessionId: string;
+      currency: 'USD';
+      isSimulated: true;
+      ledgerEntries: PaymentLedgerEntryDto[];
+      reconciliation: PaymentReconciliationDto;
+      demoNotice: string;
+    }> {
+      return fetchJson(`/pay/sessions/${sessionId}/ledger`, { signal });
     }
   }
 };
