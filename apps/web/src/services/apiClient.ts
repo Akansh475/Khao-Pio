@@ -1,17 +1,22 @@
 import type {
+  AddOrderCartItemPayload,
   ApiResponse,
   AuthSessionDto,
   CastVotePayload,
   CreateDiningPlanPayload,
+  CreateGroupOrderPayload,
   CreateGroupPayload,
   CreateInvitationPayload,
   CreateVotingSessionPayload,
+  DeliveryTrackingEventDto,
   DiningCostEstimateDto,
   DiningPlanDto,
   GenerateDiningShortlistPayload,
   GenerateRecommendationsPayload,
   GroupDetailDto,
   GroupInvitationDto,
+  GroupOrderDto,
+  GroupOrderStatus,
   GroupPreferenceSummaryDto,
   GroupSummaryDto,
   HealthCheckData,
@@ -19,19 +24,29 @@ import type {
   JoinGroupPayload,
   LoginPayload,
   MemberGroupPreferenceDto,
+  MenuItemDto,
+  MenuSearchParams,
+  OrderAiRecommendationResultDto,
+  OrderCostBreakdownDto,
+  OrderFulfillmentType,
+  OrderParticipantSummaryDto,
+  OrderStatusHistoryDto,
   PlatformMetaData,
   RecommendationSessionDto,
   RecordDiningHandoffPayload,
   RegisterPayload,
   RestaurantDto,
+  RestaurantMenuDto,
   RestaurantProviderMetaDto,
   RestaurantSearchParams,
   RestaurantSearchResultDto,
   SelectDiningWinnerPayload,
   StartDiningVotePayload,
   UpdateDiningPlanPayload,
+  UpdateGroupOrderPayload,
   UpdateGroupPayload,
   UpdateMemberPreferencePayload,
+  UpdateOrderCartItemPayload,
   UpdateProfilePayload,
   VotingSessionDto
 } from '@squadchoice/shared';
@@ -429,6 +444,206 @@ export const apiClient = {
         `/groups/${groupId}/dine/plans/${planId}/handoff`,
         { method: 'POST', body: payload }
       );
+    }
+  },
+  order: {
+    discoverRestaurants(
+      params: RestaurantSearchParams = {},
+      signal?: AbortSignal
+    ): Promise<RestaurantSearchResultDto> {
+      const sp = new URLSearchParams();
+      if (params.query) sp.set('query', params.query);
+      if (params.cuisine) sp.set('cuisine', params.cuisine);
+      if (params.maxBudgetPerPerson !== undefined) {
+        sp.set('maxBudgetPerPerson', String(params.maxBudgetPerPerson));
+      }
+      if (params.minRating !== undefined) sp.set('minRating', String(params.minRating));
+      if (params.vegetarianFriendlyOnly) sp.set('vegetarianFriendlyOnly', 'true');
+      const qs = sp.toString();
+      return fetchJson<RestaurantSearchResultDto>(
+        `/order/restaurants${qs ? `?${qs}` : ''}`,
+        { signal }
+      );
+    },
+    getRestaurantMenu(
+      restaurantId: string,
+      params: MenuSearchParams = {},
+      signal?: AbortSignal
+    ): Promise<{ menu: RestaurantMenuDto }> {
+      const sp = new URLSearchParams();
+      if (params.query) sp.set('query', params.query);
+      if (params.categoryId) sp.set('categoryId', params.categoryId);
+      if (params.vegetarianOnly) sp.set('vegetarianOnly', 'true');
+      if (params.veganOnly) sp.set('veganOnly', 'true');
+      if (params.maxPrice !== undefined) sp.set('maxPrice', String(params.maxPrice));
+      if (params.availableOnly) sp.set('availableOnly', 'true');
+      const qs = sp.toString();
+      return fetchJson<{ menu: RestaurantMenuDto }>(
+        `/order/restaurants/${encodeURIComponent(restaurantId)}/menu${qs ? `?${qs}` : ''}`,
+        { signal }
+      );
+    },
+    getMenuItem(
+      restaurantId: string,
+      menuItemId: string,
+      signal?: AbortSignal
+    ): Promise<{ item: MenuItemDto; restaurant: RestaurantDto }> {
+      return fetchJson<{ item: MenuItemDto; restaurant: RestaurantDto }>(
+        `/order/restaurants/${encodeURIComponent(restaurantId)}/menu/${encodeURIComponent(menuItemId)}`,
+        { signal }
+      );
+    },
+    listMyOrders(signal?: AbortSignal): Promise<{ orders: GroupOrderDto[] }> {
+      return fetchJson<{ orders: GroupOrderDto[] }>('/orders', { signal });
+    },
+    listGroupOrders(
+      groupId: string,
+      signal?: AbortSignal
+    ): Promise<{ orders: GroupOrderDto[] }> {
+      return fetchJson<{ orders: GroupOrderDto[] }>(`/groups/${groupId}/orders`, { signal });
+    },
+    createOrder(payload: CreateGroupOrderPayload): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>('/orders', {
+        method: 'POST',
+        body: payload
+      });
+    },
+    getOrder(orderId: string, signal?: AbortSignal): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}`, { signal });
+    },
+    updateOrder(
+      orderId: string,
+      payload: UpdateGroupOrderPayload
+    ): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}`, {
+        method: 'PATCH',
+        body: payload
+      });
+    },
+    joinOrder(
+      orderId: string,
+      budgetLimit: number | null = null
+    ): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/join`, {
+        method: 'POST',
+        body: { budgetLimit }
+      });
+    },
+    openOrder(orderId: string, reason = ''): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/open`, {
+        method: 'POST',
+        body: { reason }
+      });
+    },
+    lockOrder(orderId: string, reason = ''): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/lock`, {
+        method: 'POST',
+        body: { reason }
+      });
+    },
+    placeOrder(orderId: string, reason = ''): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/place`, {
+        method: 'POST',
+        body: { reason }
+      });
+    },
+    completeOrder(orderId: string, reason = ''): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/complete`, {
+        method: 'POST',
+        body: { reason }
+      });
+    },
+    cancelOrder(orderId: string, reason = ''): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/cancel`, {
+        method: 'POST',
+        body: { reason }
+      });
+    },
+    getSharedCart(
+      orderId: string,
+      signal?: AbortSignal
+    ): Promise<{
+      orderId: string;
+      status: GroupOrderStatus;
+      orderDeadline: string;
+      participants: OrderParticipantSummaryDto[];
+      costBreakdown: OrderCostBreakdownDto;
+    }> {
+      return fetchJson(`/orders/${orderId}/cart`, { signal });
+    },
+    getMyCart(
+      orderId: string,
+      signal?: AbortSignal
+    ): Promise<{ order: GroupOrderDto; participant: OrderParticipantSummaryDto | null }> {
+      return fetchJson(`/orders/${orderId}/cart/me`, { signal });
+    },
+    addCartItem(
+      orderId: string,
+      payload: AddOrderCartItemPayload
+    ): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/cart/items`, {
+        method: 'POST',
+        body: payload
+      });
+    },
+    updateCartItem(
+      orderId: string,
+      cartItemId: string,
+      payload: UpdateOrderCartItemPayload
+    ): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(
+        `/orders/${orderId}/cart/items/${cartItemId}`,
+        { method: 'PATCH', body: payload }
+      );
+    },
+    removeCartItem(
+      orderId: string,
+      cartItemId: string
+    ): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(
+        `/orders/${orderId}/cart/items/${cartItemId}`,
+        { method: 'DELETE' }
+      );
+    },
+    getCostBreakdown(
+      orderId: string,
+      signal?: AbortSignal
+    ): Promise<{ costBreakdown: OrderCostBreakdownDto }> {
+      return fetchJson(`/orders/${orderId}/cost-breakdown`, { signal });
+    },
+    getHistory(
+      orderId: string,
+      signal?: AbortSignal
+    ): Promise<{ statusHistory: OrderStatusHistoryDto[] }> {
+      return fetchJson(`/orders/${orderId}/history`, { signal });
+    },
+    getTracking(
+      orderId: string,
+      signal?: AbortSignal
+    ): Promise<{
+      orderId: string;
+      status: GroupOrderStatus;
+      fulfillmentType: OrderFulfillmentType;
+      trackingEvents: DeliveryTrackingEventDto[];
+    }> {
+      return fetchJson(`/orders/${orderId}/tracking`, { signal });
+    },
+    advanceTracking(orderId: string): Promise<{ order: GroupOrderDto }> {
+      return fetchJson<{ order: GroupOrderDto }>(`/orders/${orderId}/tracking/advance`, {
+        method: 'POST'
+      });
+    },
+    getOrderRecommendations(
+      orderId: string,
+      signal?: AbortSignal
+    ): Promise<{ recommendations: OrderAiRecommendationResultDto }> {
+      return fetchJson(`/orders/${orderId}/recommendations`, { signal });
+    },
+    getGroupRestaurantRecommendations(
+      groupId: string,
+      signal?: AbortSignal
+    ): Promise<{ recommendations: OrderAiRecommendationResultDto }> {
+      return fetchJson(`/groups/${groupId}/orders/recommendations`, { signal });
     }
   }
 };
