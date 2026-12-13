@@ -8,12 +8,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootEnvPath = path.resolve(__dirname, '../../../../.env');
 const localEnvPath = path.resolve(__dirname, '../../.env');
 
-if (fs.existsSync(rootEnvPath)) {
-  dotenv.config({ path: rootEnvPath });
-} else if (fs.existsSync(localEnvPath)) {
-  dotenv.config({ path: localEnvPath });
-} else {
-  dotenv.config();
+if (process.env.NODE_ENV !== 'test') {
+  if (fs.existsSync(rootEnvPath)) {
+    dotenv.config({ path: rootEnvPath });
+  } else if (fs.existsSync(localEnvPath)) {
+    dotenv.config({ path: localEnvPath });
+  } else {
+    dotenv.config();
+  }
 }
 
 const booleanFromEnv = z
