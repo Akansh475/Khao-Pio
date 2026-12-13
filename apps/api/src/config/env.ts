@@ -56,7 +56,8 @@ const envSchema = z
     RESTAURANT_PROVIDER: z.enum(['demo', 'external-rest']).default('demo'),
     RESTAURANT_API_KEY: z.string().optional().default(''),
     RESTAURANT_API_BASE_URL: z.string().optional().default(''),
-    RESTAURANT_API_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(6000)
+    RESTAURANT_API_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(6000),
+    PAYMENT_PROVIDER: z.enum(['demo']).default('demo')
   })
   .superRefine((data, ctx) => {
     if (
