@@ -1,51 +1,66 @@
 import crypto from 'node:crypto';
-import type {
-  AuthUserDto,
-  CartItemCustomizationSelectionDto,
-  DeliveryTrackingEventDto,
-  DiningHandoffStatus,
-  DiningPlanDto,
-  DiningPlanStatus,
-  DiningShortlistItemDto,
-  GroupDetailDto,
-  GroupInvitationDto,
-  GroupMemberDto,
-  GroupOrderDto,
-  GroupOrderStatus,
-  GroupPreferenceSummaryDto,
-  GroupRole,
-  GroupSummaryDto,
-  InvitationPreviewDto,
-  MemberGroupPreferenceDto,
-  MenuCategoryDto,
-  OrderCartItemDto,
-  OrderFulfillmentType,
-  OrderParticipantSummaryDto,
-  OrderStatusHistoryDto,
-  RecommendationEcosystem,
-  RecommendationGenerationMode,
-  RecommendationSessionDto,
-  RestaurantDto,
-  RestaurantProviderMetaDto,
-  UpdateDiningPlanPayload,
-  UpdateGroupOrderPayload,
-  UpdateMemberPreferencePayload,
-  VotingOptionDto,
-  VotingSessionDto,
-  VotingSessionStatus
+import {
+  DEMO_PAYMENT_NOTICE,
+  type AuthUserDto,
+  type CartItemCustomizationSelectionDto,
+  type DeliveryTrackingEventDto,
+  type DiningHandoffStatus,
+  type DiningPlanDto,
+  type DiningPlanStatus,
+  type DiningShortlistItemDto,
+  type GroupDetailDto,
+  type GroupInvitationDto,
+  type GroupMemberDto,
+  type GroupOrderDto,
+  type GroupOrderStatus,
+  type GroupPreferenceSummaryDto,
+  type GroupRole,
+  type GroupSummaryDto,
+  type InvitationPreviewDto,
+  type MemberGroupPreferenceDto,
+  type MenuCategoryDto,
+  type OrderCartItemDto,
+  type OrderFulfillmentType,
+  type OrderParticipantSummaryDto,
+  type OrderStatusHistoryDto,
+  type PaymentAllocationDto,
+  type PaymentAttemptDto,
+  type PaymentLedgerEntryDto,
+  type PaymentOrderSnapshotDto,
+  type PaymentRefundDto,
+  type PaymentReminderDto,
+  type PaymentSessionDto,
+  type PaymentSessionStatus,
+  type PaymentSplitStrategy,
+  type RecommendationEcosystem,
+  type RecommendationGenerationMode,
+  type RecommendationSessionDto,
+  type RestaurantDto,
+  type RestaurantProviderMetaDto,
+  type UpdateDiningPlanPayload,
+  type UpdateGroupOrderPayload,
+  type UpdateMemberPreferencePayload,
+  type VotingOptionDto,
+  type VotingSessionDto,
+  type VotingSessionStatus
 } from '@squadchoice/shared';
 import { calculateOrderCostBreakdown } from '../engine/orderCost.js';
 import { AppError } from '../utils/apiResponse.js';
 import {
+  buildPaymentReconciliation,
   deriveDiningVotingState,
   inferDietaryStyleFromProfile,
   VALID_ORDER_TRANSITIONS,
   type AddDeliveryTrackingEventInput,
   type AddOrderCartItemInput,
+  type ApplyPaymentStrategyInput,
+  type CancelPaymentSessionInput,
   type CreateDiningPlanInput,
   type CreateGroupInput,
   type CreateGroupOrderInput,
   type CreateInvitationInput,
+  type CreatePaymentReminderInput,
+  type CreatePaymentSessionInput,
   type CreateRecommendationSessionInput,
   type CreateUserInput,
   type CreateVotingSessionInput,
@@ -54,6 +69,8 @@ import {
   type LinkDiningVotingSessionInput,
   type MembershipRecord,
   type RecordDiningHandoffInput,
+  type RecordPaymentAttemptInput,
+  type RefundPaymentAllocationInput,
   type RemoveOrderCartItemInput,
   type SaveDiningShortlistInput,
   type StoredUserWithHash,
@@ -182,6 +199,27 @@ interface MemoryGroupOrder {
   updatedAt: string;
 }
 
+interface MemoryPaymentSession {
+  id: string;
+  orderId: string;
+  groupId: string;
+  createdByUserId: string;
+  splitStrategy: PaymentSplitStrategy;
+  allocationVersion: number;
+  status: PaymentSessionStatus;
+  providerId: string;
+  totalAmountCents: number;
+  expiresAt: string | null;
+  orderSnapshot: PaymentOrderSnapshotDto;
+  allocations: PaymentAllocationDto[];
+  attempts: PaymentAttemptDto[];
+  ledgerEntries: PaymentLedgerEntryDto[];
+  refunds: PaymentRefundDto[];
+  reminders: PaymentReminderDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 /**
  * In-memory DataStore intended exclusively for automated Vitest integration tests.
  * Never used in production or development runtime when DATABASE_URL is missing.
@@ -199,6 +237,7 @@ export class InMemoryTestStore implements DataStore {
   private readonly diningPlans = new Map<string, MemoryDiningPlan>();
   private readonly restaurantMenus = new Map<string, MenuCategoryDto[]>();
   private readonly groupOrders = new Map<string, MemoryGroupOrder>();
+  private readonly paymentSessions = new Map<string, MemoryPaymentSession>();
 
   private membershipKey(groupId: string, userId: string): string {
     return `${groupId}:${userId}`;
@@ -1749,5 +1788,653 @@ export class InMemoryTestStore implements DataStore {
 
     order.updatedAt = now;
     return this.toGroupOrderDto(order);
+  }
+
+  // ==========================================
+  // Part 6: SquadPay Sessions, Allocations, Ledger, Refunds & Reminders
+  // ==========================================
+
+  private toPaymentSessionDto(session: MemoryPaymentSession): PaymentSessionDto {
+    const group = this.groups.get(session.groupId);
+    const isExpired = Boolean(
+      session.expiresAt &&
+        new Date(session.expiresAt).getTime() <= Date.now() &&
+        !['PAID', 'CANCELLED', 'EXPIRED'].includes(session.status)
+    );
+    const effectiveStatus: PaymentSessionStatus = isExpired ? 'EXPIRED' : session.status;
+    const allocations = session.allocations.map((a) => ({
+      ...a,
+      outstandingCents:
+        effectiveStatus === 'CANCELLED' || effectiveStatus === 'EXPIRED'
+          ? 0
+          : Math.max(0, a.amountOwedCents - a.amountPaidCents),
+      lineItems: a.lineItems.map((i) => ({ ...i }))
+    }));
+
+    return {
+      id: session.id,
+      orderId: session.orderId,
+      groupId: session.groupId,
+      groupName: group?.name ?? session.orderSnapshot.groupName,
+      createdByUserId: session.createdByUserId,
+      currency: 'USD',
+      splitStrategy: session.splitStrategy,
+      allocationVersion: session.allocationVersion,
+      status: effectiveStatus,
+      isDemoMode: true,
+      demoNotice: DEMO_PAYMENT_NOTICE,
+      providerId: session.providerId,
+      totalAmountCents: session.totalAmountCents,
+      expiresAt: session.expiresAt,
+      isExpired,
+      orderSnapshot: { ...session.orderSnapshot },
+      allocations,
+      attempts: session.attempts.map((a) => ({ ...a })),
+      ledgerEntries: session.ledgerEntries.map((l) => ({ ...l })),
+      refunds: session.refunds.map((r) => ({ ...r })),
+      reminders: session.reminders.map((r) => ({ ...r })),
+      reconciliation: buildPaymentReconciliation(session.totalAmountCents, allocations),
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt
+    };
+  }
+
+  public async createPaymentSession(
+    input: CreatePaymentSessionInput
+  ): Promise<PaymentSessionDto> {
+    for (const existing of this.paymentSessions.values()) {
+      if (
+        existing.orderId === input.orderId &&
+        !['CANCELLED', 'EXPIRED'].includes(existing.status)
+      ) {
+        throw new AppError(
+          'An active or completed payment session already exists for this order.',
+          409,
+          'PAYMENT_SESSION_ALREADY_EXISTS'
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
+    const sessionId = crypto.randomUUID();
+    const allocations: PaymentAllocationDto[] = input.allocations.map((a) => ({
+      id: crypto.randomUUID(),
+      paymentSessionId: sessionId,
+      userId: a.userId,
+      fullName: a.fullName,
+      avatarUrl: a.avatarUrl,
+      role: a.role,
+      strategy: a.strategy,
+      allocationVersion: a.allocationVersion,
+      itemSubtotalCents: a.itemSubtotalCents,
+      taxAllocationCents: a.taxAllocationCents,
+      deliveryAllocationCents: a.deliveryAllocationCents,
+      packagingAllocationCents: a.packagingAllocationCents,
+      discountAllocationCents: a.discountAllocationCents,
+      amountOwedCents: a.amountOwedCents,
+      amountPaidCents: 0,
+      amountRefundedCents: 0,
+      outstandingCents: a.amountOwedCents,
+      paymentStatus: a.paymentStatus,
+      lineItems: a.lineItems.map((i) => ({ ...i })),
+      createdAt: now,
+      updatedAt: now
+    }));
+
+    const ledgerEntries: PaymentLedgerEntryDto[] = allocations
+      .filter((a) => a.amountOwedCents > 0)
+      .map((a) => ({
+        id: crypto.randomUUID(),
+        paymentSessionId: sessionId,
+        userId: a.userId,
+        userName: a.fullName,
+        paymentAttemptId: null,
+        eventType: 'OBLIGATION_CREATED',
+        amountCents: a.amountOwedCents,
+        currency: 'USD',
+        transactionReference: `OBL-V1-${a.userId.slice(0, 6).toUpperCase()}`,
+        status: 'RECORDED',
+        idempotencyKey: null,
+        notes: `Initial ${input.splitStrategy} allocation v1 created`,
+        isSimulated: true,
+        createdAt: now
+      }));
+
+    const session: MemoryPaymentSession = {
+      id: sessionId,
+      orderId: input.orderId,
+      groupId: input.groupId,
+      createdByUserId: input.createdByUserId,
+      splitStrategy: input.splitStrategy,
+      allocationVersion: 1,
+      status: input.initialStatus,
+      providerId: input.providerId,
+      totalAmountCents: input.orderSnapshot.totalCents,
+      expiresAt: input.expiresAt,
+      orderSnapshot: { ...input.orderSnapshot },
+      allocations,
+      attempts: [],
+      ledgerEntries,
+      refunds: [],
+      reminders: [],
+      createdAt: now,
+      updatedAt: now
+    };
+
+    this.paymentSessions.set(sessionId, session);
+    return this.toPaymentSessionDto(session);
+  }
+
+  public async listPaymentSessionsForUser(userId: string): Promise<PaymentSessionDto[]> {
+    const userGroupIds = new Set(
+      Array.from(this.memberships.values())
+        .filter((m) => m.userId === userId)
+        .map((m) => m.groupId)
+    );
+    return Array.from(this.paymentSessions.values())
+      .filter((s) => userGroupIds.has(s.groupId))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((s) => this.toPaymentSessionDto(s));
+  }
+
+  public async listPaymentSessionsForGroup(groupId: string): Promise<PaymentSessionDto[]> {
+    return Array.from(this.paymentSessions.values())
+      .filter((s) => s.groupId === groupId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((s) => this.toPaymentSessionDto(s));
+  }
+
+  public async getPaymentSession(sessionId: string): Promise<PaymentSessionDto | null> {
+    const found = this.paymentSessions.get(sessionId);
+    return found ? this.toPaymentSessionDto(found) : null;
+  }
+
+  public async getPaymentSessionByOrderId(orderId: string): Promise<PaymentSessionDto | null> {
+    const all = Array.from(this.paymentSessions.values())
+      .filter((s) => s.orderId === orderId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const active = all.find((s) => !['CANCELLED', 'EXPIRED'].includes(s.status)) ?? all[0];
+    return active ? this.toPaymentSessionDto(active) : null;
+  }
+
+  public async applyPaymentStrategyAllocations(
+    input: ApplyPaymentStrategyInput
+  ): Promise<PaymentSessionDto> {
+    const session = this.paymentSessions.get(input.sessionId);
+    if (!session) {
+      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+
+    if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
+      session.status = 'EXPIRED';
+      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
+    }
+
+    if (!['CREATED', 'ALLOCATED', 'AWAITING_PAYMENT'].includes(session.status)) {
+      throw new AppError(
+        `Cannot change payment strategy while session status is ${session.status}.`,
+        409,
+        'STRATEGY_LOCKED_AFTER_PAYMENT'
+      );
+    }
+
+    if (session.attempts.some((a) => a.status === 'SUCCEEDED')) {
+      throw new AppError(
+        'Cannot change split strategy after simulated payments have succeeded.',
+        409,
+        'STRATEGY_LOCKED_AFTER_PAYMENT'
+      );
+    }
+
+    const now = new Date().toISOString();
+    const nextVersion = session.allocationVersion + 1;
+    session.allocationVersion = nextVersion;
+    session.splitStrategy = input.splitStrategy;
+    session.status = input.openForCheckout ? 'AWAITING_PAYMENT' : 'ALLOCATED';
+    session.allocations = input.allocations.map((a) => ({
+      id: crypto.randomUUID(),
+      paymentSessionId: session.id,
+      userId: a.userId,
+      fullName: a.fullName,
+      avatarUrl: a.avatarUrl,
+      role: a.role,
+      strategy: a.strategy,
+      allocationVersion: nextVersion,
+      itemSubtotalCents: a.itemSubtotalCents,
+      taxAllocationCents: a.taxAllocationCents,
+      deliveryAllocationCents: a.deliveryAllocationCents,
+      packagingAllocationCents: a.packagingAllocationCents,
+      discountAllocationCents: a.discountAllocationCents,
+      amountOwedCents: a.amountOwedCents,
+      amountPaidCents: 0,
+      amountRefundedCents: 0,
+      outstandingCents: a.amountOwedCents,
+      paymentStatus: a.paymentStatus,
+      lineItems: a.lineItems.map((i) => ({ ...i })),
+      createdAt: now,
+      updatedAt: now
+    }));
+
+    for (const a of session.allocations) {
+      if (a.amountOwedCents > 0) {
+        session.ledgerEntries.push({
+          id: crypto.randomUUID(),
+          paymentSessionId: session.id,
+          userId: a.userId,
+          userName: a.fullName,
+          paymentAttemptId: null,
+          eventType: 'OBLIGATION_CREATED',
+          amountCents: a.amountOwedCents,
+          currency: 'USD',
+          transactionReference: `OBL-V${nextVersion}-${a.userId.slice(0, 6).toUpperCase()}`,
+          status: 'RECORDED',
+          idempotencyKey: null,
+          notes: `Updated ${input.splitStrategy} allocation v${nextVersion}`,
+          isSimulated: true,
+          createdAt: now
+        });
+      }
+    }
+
+    session.updatedAt = now;
+    return this.toPaymentSessionDto(session);
+  }
+
+  public async recordPaymentAttempt(input: RecordPaymentAttemptInput): Promise<{
+    session: PaymentSessionDto;
+    attempt: PaymentAttemptDto;
+    idempotentReplay: boolean;
+  }> {
+    const session = this.paymentSessions.get(input.sessionId);
+    if (!session) {
+      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+
+    const existingReplay = session.attempts.find(
+      (a) => a.userId === input.userId && a.idempotencyKey === input.idempotencyKey
+    );
+    if (existingReplay) {
+      return {
+        session: this.toPaymentSessionDto(session),
+        attempt: { ...existingReplay },
+        idempotentReplay: true
+      };
+    }
+
+    if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
+      session.status = 'EXPIRED';
+      throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
+    }
+
+    if (!['ALLOCATED', 'AWAITING_PAYMENT', 'PARTIALLY_PAID'].includes(session.status)) {
+      throw new AppError(
+        `Cannot initiate payment while session status is ${session.status}.`,
+        409,
+        'PAYMENT_SESSION_NOT_PAYABLE'
+      );
+    }
+
+    const allocation = session.allocations.find((a) => a.userId === input.userId);
+    if (!allocation) {
+      throw new AppError(
+        'No payment allocation exists for this user in the session.',
+        404,
+        'ALLOCATION_NOT_FOUND'
+      );
+    }
+    if (allocation.amountOwedCents <= 0) {
+      throw new AppError(
+        'Your payment obligation for this split strategy is $0.00.',
+        400,
+        'ZERO_PAYMENT_OBLIGATION'
+      );
+    }
+    if (allocation.paymentStatus === 'PAID' || allocation.amountPaidCents >= allocation.amountOwedCents) {
+      throw new AppError(
+        'Your payment obligation has already been settled in simulation.',
+        409,
+        'ALREADY_PAID'
+      );
+    }
+
+    const amountToPay = allocation.amountOwedCents - allocation.amountPaidCents;
+    const now = new Date().toISOString();
+    const attemptId = crypto.randomUUID();
+    const simResult = await input.executeSimulation(amountToPay);
+
+    const attempt: PaymentAttemptDto = {
+      id: attemptId,
+      paymentSessionId: session.id,
+      allocationId: allocation.id,
+      userId: input.userId,
+      userName: allocation.fullName,
+      amountCents: amountToPay,
+      currency: 'USD',
+      providerId: input.providerId,
+      paymentMethodPlaceholder: input.paymentMethodPlaceholder,
+      idempotencyKey: input.idempotencyKey,
+      transactionReference: simResult.transactionReference,
+      status: simResult.status,
+      failureReason: simResult.failureReason,
+      isSimulated: true,
+      createdAt: now,
+      completedAt: now
+    };
+    session.attempts.unshift(attempt);
+
+    session.ledgerEntries.push({
+      id: crypto.randomUUID(),
+      paymentSessionId: session.id,
+      userId: input.userId,
+      userName: allocation.fullName,
+      paymentAttemptId: attemptId,
+      eventType: 'PAYMENT_ATTEMPT_INITIATED',
+      amountCents: amountToPay,
+      currency: 'USD',
+      transactionReference: simResult.transactionReference,
+      status: 'INITIATED',
+      idempotencyKey: input.idempotencyKey,
+      notes: `Simulated ${input.paymentMethodPlaceholder} checkout initiated`,
+      isSimulated: true,
+      createdAt: now
+    });
+
+    if (simResult.status === 'SUCCEEDED') {
+      allocation.amountPaidCents = allocation.amountOwedCents;
+      allocation.outstandingCents = 0;
+      allocation.paymentStatus = 'PAID';
+      allocation.updatedAt = now;
+
+      session.ledgerEntries.push({
+        id: crypto.randomUUID(),
+        paymentSessionId: session.id,
+        userId: input.userId,
+        userName: allocation.fullName,
+        paymentAttemptId: attemptId,
+        eventType: 'PAYMENT_SIMULATION_SUCCEEDED',
+        amountCents: amountToPay,
+        currency: 'USD',
+        transactionReference: simResult.transactionReference,
+        status: 'SUCCEEDED',
+        idempotencyKey: input.idempotencyKey,
+        notes: 'Simulated payment succeeded (no real money charged or transferred).',
+        isSimulated: true,
+        createdAt: now
+      });
+    } else {
+      allocation.paymentStatus = 'FAILED';
+      allocation.updatedAt = now;
+
+      session.ledgerEntries.push({
+        id: crypto.randomUUID(),
+        paymentSessionId: session.id,
+        userId: input.userId,
+        userName: allocation.fullName,
+        paymentAttemptId: attemptId,
+        eventType: 'PAYMENT_SIMULATION_FAILED',
+        amountCents: amountToPay,
+        currency: 'USD',
+        transactionReference: simResult.transactionReference,
+        status: 'FAILED',
+        idempotencyKey: input.idempotencyKey,
+        notes: simResult.failureReason ?? 'Simulated payment failed.',
+        isSimulated: true,
+        createdAt: now
+      });
+    }
+
+    const payableAllocs = session.allocations.filter((a) => a.amountOwedCents > 0);
+    const allPaid =
+      payableAllocs.length > 0 && payableAllocs.every((a) => a.paymentStatus === 'PAID');
+    const anyPaid = payableAllocs.some((a) => a.amountPaidCents > 0);
+
+    session.status = allPaid ? 'PAID' : anyPaid ? 'PARTIALLY_PAID' : 'AWAITING_PAYMENT';
+    session.updatedAt = now;
+
+    return {
+      session: this.toPaymentSessionDto(session),
+      attempt: { ...attempt },
+      idempotentReplay: false
+    };
+  }
+
+  public async refundPaymentAllocation(
+    input: RefundPaymentAllocationInput
+  ): Promise<PaymentSessionDto> {
+    const session = this.paymentSessions.get(input.sessionId);
+    if (!session) {
+      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+
+    const allocation = session.allocations.find((a) => a.userId === input.targetUserId);
+    if (!allocation) {
+      throw new AppError('Participant allocation not found.', 404, 'ALLOCATION_NOT_FOUND');
+    }
+
+    const refundable = allocation.amountPaidCents - allocation.amountRefundedCents;
+    if (refundable <= 0) {
+      throw new AppError(
+        'No refundable simulated balance remains for this participant.',
+        400,
+        'NO_REFUNDABLE_BALANCE'
+      );
+    }
+
+    const refundAmount = input.amountCents ?? refundable;
+    if (refundAmount <= 0 || refundAmount > refundable) {
+      throw new AppError(
+        `Refund amount must be between 1 and ${refundable} cents.`,
+        400,
+        'REFUND_EXCEEDS_PAID'
+      );
+    }
+
+    const succeededAttempt = session.attempts.find(
+      (a) => a.userId === input.targetUserId && a.status === 'SUCCEEDED'
+    );
+    if (!succeededAttempt) {
+      throw new AppError('Original succeeded payment attempt not found.', 404, 'ATTEMPT_NOT_FOUND');
+    }
+
+    const simRefund = await input.executeRefund({
+      amountCents: refundAmount,
+      originalTransactionRef: succeededAttempt.transactionReference
+    });
+    const now = new Date().toISOString();
+
+    session.refunds.unshift({
+      id: crypto.randomUUID(),
+      paymentSessionId: session.id,
+      allocationId: allocation.id,
+      userId: input.targetUserId,
+      userName: allocation.fullName,
+      paymentAttemptId: succeededAttempt.id,
+      initiatedByUserId: input.initiatedByUserId,
+      amountCents: refundAmount,
+      currency: 'USD',
+      reason: input.reason,
+      status: simRefund.status,
+      transactionReference: simRefund.transactionReference,
+      isSimulated: true,
+      createdAt: now
+    });
+
+    allocation.amountRefundedCents += refundAmount;
+    allocation.paymentStatus =
+      allocation.amountRefundedCents >= allocation.amountPaidCents
+        ? 'REFUNDED'
+        : 'PARTIALLY_REFUNDED';
+    allocation.updatedAt = now;
+
+    session.ledgerEntries.push({
+      id: crypto.randomUUID(),
+      paymentSessionId: session.id,
+      userId: input.targetUserId,
+      userName: allocation.fullName,
+      paymentAttemptId: succeededAttempt.id,
+      eventType: 'PAYMENT_REFUNDED',
+      amountCents: refundAmount,
+      currency: 'USD',
+      transactionReference: simRefund.transactionReference,
+      status: 'REFUNDED',
+      idempotencyKey: null,
+      notes: `Simulated refund: ${input.reason} (no real bank/UPI transfer).`,
+      isSimulated: true,
+      createdAt: now
+    });
+
+    session.updatedAt = now;
+    return this.toPaymentSessionDto(session);
+  }
+
+  public async cancelPaymentSession(
+    input: CancelPaymentSessionInput
+  ): Promise<PaymentSessionDto> {
+    const session = this.paymentSessions.get(input.sessionId);
+    if (!session) {
+      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+    if (['PAID', 'CANCELLED', 'EXPIRED'].includes(session.status)) {
+      throw new AppError(
+        `Cannot cancel payment session in ${session.status} state.`,
+        409,
+        'CANNOT_CANCEL_SESSION'
+      );
+    }
+
+    const now = new Date().toISOString();
+    for (const allocation of session.allocations) {
+      const refundable = allocation.amountPaidCents - allocation.amountRefundedCents;
+      if (refundable > 0) {
+        const attempt = session.attempts.find(
+          (a) => a.userId === allocation.userId && a.status === 'SUCCEEDED'
+        );
+        if (attempt) {
+          const simRefund = await input.executeRefund({
+            userId: allocation.userId,
+            amountCents: refundable,
+            originalTransactionRef: attempt.transactionReference
+          });
+          session.refunds.unshift({
+            id: crypto.randomUUID(),
+            paymentSessionId: session.id,
+            allocationId: allocation.id,
+            userId: allocation.userId,
+            userName: allocation.fullName,
+            paymentAttemptId: attempt.id,
+            initiatedByUserId: input.actorUserId,
+            amountCents: refundable,
+            currency: 'USD',
+            reason: input.reason || 'Session cancelled after partial payment',
+            status: simRefund.status,
+            transactionReference: simRefund.transactionReference,
+            isSimulated: true,
+            createdAt: now
+          });
+          allocation.amountRefundedCents += refundable;
+          allocation.paymentStatus = 'REFUNDED';
+          session.ledgerEntries.push({
+            id: crypto.randomUUID(),
+            paymentSessionId: session.id,
+            userId: allocation.userId,
+            userName: allocation.fullName,
+            paymentAttemptId: attempt.id,
+            eventType: 'PAYMENT_REFUNDED',
+            amountCents: refundable,
+            currency: 'USD',
+            transactionReference: simRefund.transactionReference,
+            status: 'REFUNDED',
+            idempotencyKey: null,
+            notes: `Auto-refund on session cancellation: ${input.reason}`,
+            isSimulated: true,
+            createdAt: now
+          });
+        }
+      } else if (['PENDING', 'FAILED'].includes(allocation.paymentStatus)) {
+        allocation.paymentStatus = 'CANCELLED';
+        allocation.outstandingCents = 0;
+        session.ledgerEntries.push({
+          id: crypto.randomUUID(),
+          paymentSessionId: session.id,
+          userId: allocation.userId,
+          userName: allocation.fullName,
+          paymentAttemptId: null,
+          eventType: 'PAYMENT_CANCELLED',
+          amountCents: allocation.amountOwedCents,
+          currency: 'USD',
+          transactionReference: `CAN-${session.id.slice(0, 6).toUpperCase()}`,
+          status: 'CANCELLED',
+          idempotencyKey: null,
+          notes: input.reason || 'Payment session cancelled by host',
+          isSimulated: true,
+          createdAt: now
+        });
+      }
+      allocation.updatedAt = now;
+    }
+
+    session.status = 'CANCELLED';
+    session.updatedAt = now;
+    return this.toPaymentSessionDto(session);
+  }
+
+  public async createPaymentReminder(
+    input: CreatePaymentReminderInput
+  ): Promise<PaymentReminderDto> {
+    const session = this.paymentSessions.get(input.sessionId);
+    if (!session) {
+      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+    if (['PAID', 'CANCELLED', 'EXPIRED'].includes(session.status)) {
+      throw new AppError(
+        `Reminders cannot be sent while session is ${session.status}.`,
+        409,
+        'SESSION_NOT_AWAITING_PAYMENT'
+      );
+    }
+
+    const allocation = session.allocations.find((a) => a.userId === input.targetUserId);
+    if (!allocation) {
+      throw new AppError('Participant allocation not found.', 404, 'ALLOCATION_NOT_FOUND');
+    }
+
+    const outstanding = Math.max(0, allocation.amountOwedCents - allocation.amountPaidCents);
+    if (outstanding <= 0) {
+      throw new AppError(
+        'Participant has no outstanding balance to remind.',
+        400,
+        'NO_OUTSTANDING_OBLIGATION'
+      );
+    }
+
+    const recent = session.reminders.find(
+      (r) =>
+        r.targetUserId === input.targetUserId &&
+        Date.now() - new Date(r.createdAt).getTime() < 60_000
+    );
+    if (recent) {
+      throw new AppError(
+        'A reminder was already sent to this participant within the last 60 seconds.',
+        429,
+        'REMINDER_COOLDOWN_ACTIVE'
+      );
+    }
+
+    const sender = this.users.get(input.sentByUserId);
+    const reminder: PaymentReminderDto = {
+      id: crypto.randomUUID(),
+      paymentSessionId: session.id,
+      targetUserId: input.targetUserId,
+      targetUserName: allocation.fullName,
+      sentByUserId: input.sentByUserId,
+      sentByUserName: sender?.profile.fullName ?? 'Host',
+      outstandingCents: outstanding,
+      message: input.message,
+      channel: 'IN_APP_ONLY',
+      createdAt: new Date().toISOString()
+    };
+
+    session.reminders.unshift(reminder);
+    return reminder;
   }
 }

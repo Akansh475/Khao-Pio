@@ -22,6 +22,15 @@ import type {
   MenuItemCustomizationDto,
   MenuItemDto,
   OrderFulfillmentType,
+  PaymentAllocationDto,
+  PaymentAttemptDto,
+  PaymentMethodPlaceholder,
+  PaymentOrderSnapshotDto,
+  PaymentReconciliationDto,
+  PaymentReminderDto,
+  PaymentSessionDto,
+  PaymentSessionStatus,
+  PaymentSplitStrategy,
   RecommendationEcosystem,
   RecommendationGenerationMode,
   RecommendationItemDto,
@@ -237,6 +246,8 @@ export interface RemoveOrderCartItemInput {
   isHost: boolean;
 }
 
+import type { ComputedAllocationLine } from '../engine/paymentAllocation.js';
+
 export interface AddDeliveryTrackingEventInput {
   orderId: string;
   stage: DeliveryTrackingStage;
@@ -246,6 +257,78 @@ export interface AddDeliveryTrackingEventInput {
   providerTrackingRef: string | null;
   markOrderCompleted?: boolean;
   actorUserId: string;
+}
+
+export interface CreatePaymentSessionInput {
+  orderId: string;
+  groupId: string;
+  createdByUserId: string;
+  splitStrategy: PaymentSplitStrategy;
+  providerId: string;
+  orderSnapshot: PaymentOrderSnapshotDto;
+  allocations: ComputedAllocationLine[];
+  expiresAt: string | null;
+  initialStatus: PaymentSessionStatus;
+}
+
+export interface ApplyPaymentStrategyInput {
+  sessionId: string;
+  splitStrategy: PaymentSplitStrategy;
+  allocations: ComputedAllocationLine[];
+  openForCheckout: boolean;
+  actorUserId: string;
+}
+
+export interface RecordPaymentAttemptInput {
+  sessionId: string;
+  userId: string;
+  idempotencyKey: string;
+  paymentMethodPlaceholder: PaymentMethodPlaceholder;
+  providerId: string;
+  executeSimulation: (amountCents: number) => Promise<{
+    status: 'SUCCEEDED' | 'FAILED';
+    transactionReference: string;
+    failureReason: string | null;
+    providerPayload: Record<string, unknown>;
+  }>;
+}
+
+export interface RefundPaymentAllocationInput {
+  sessionId: string;
+  targetUserId: string;
+  initiatedByUserId: string;
+  amountCents?: number;
+  reason: string;
+  executeRefund: (params: {
+    amountCents: number;
+    originalTransactionRef: string;
+  }) => Promise<{
+    status: 'COMPLETED' | 'FAILED';
+    transactionReference: string;
+    providerPayload: Record<string, unknown>;
+  }>;
+}
+
+export interface CancelPaymentSessionInput {
+  sessionId: string;
+  actorUserId: string;
+  reason: string;
+  executeRefund: (params: {
+    userId: string;
+    amountCents: number;
+    originalTransactionRef: string;
+  }) => Promise<{
+    status: 'COMPLETED' | 'FAILED';
+    transactionReference: string;
+    providerPayload: Record<string, unknown>;
+  }>;
+}
+
+export interface CreatePaymentReminderInput {
+  sessionId: string;
+  targetUserId: string;
+  sentByUserId: string;
+  message: string;
 }
 
 export interface DataStore {
@@ -353,6 +436,61 @@ export interface DataStore {
   updateOrderCartItem(input: UpdateOrderCartItemInput): Promise<GroupOrderDto>;
   removeOrderCartItem(input: RemoveOrderCartItemInput): Promise<GroupOrderDto>;
   addDeliveryTrackingEvent(input: AddDeliveryTrackingEventInput): Promise<GroupOrderDto>;
+
+  // Part 6: SquadPay Sessions, Allocations, Ledger, Refunds & Reminders
+  createPaymentSession(input: CreatePaymentSessionInput): Promise<PaymentSessionDto>;
+  listPaymentSessionsForUser(userId: string): Promise<PaymentSessionDto[]>;
+  listPaymentSessionsForGroup(groupId: string): Promise<PaymentSessionDto[]>;
+  getPaymentSession(sessionId: string): Promise<PaymentSessionDto | null>;
+  getPaymentSessionByOrderId(orderId: string): Promise<PaymentSessionDto | null>;
+  applyPaymentStrategyAllocations(input: ApplyPaymentStrategyInput): Promise<PaymentSessionDto>;
+  recordPaymentAttempt(input: RecordPaymentAttemptInput): Promise<{
+    session: PaymentSessionDto;
+    attempt: PaymentAttemptDto;
+    idempotentReplay: boolean;
+  }>;
+  refundPaymentAllocation(input: RefundPaymentAllocationInput): Promise<PaymentSessionDto>;
+  cancelPaymentSession(input: CancelPaymentSessionInput): Promise<PaymentSessionDto>;
+  createPaymentReminder(input: CreatePaymentReminderInput): Promise<PaymentReminderDto>;
+}
+
+export function buildPaymentReconciliation(
+  orderTotalCents: number,
+  allocations: PaymentAllocationDto[]
+): PaymentReconciliationDto {
+  const allocatedTotalCents = allocations.reduce((s, a) => s + a.amountOwedCents, 0);
+  const totalCollectedSimulatedCents = allocations.reduce(
+    (s, a) => s + a.amountPaidCents,
+    0
+  );
+  const totalRefundedSimulatedCents = allocations.reduce(
+    (s, a) => s + a.amountRefundedCents,
+    0
+  );
+  const netSimulatedCollectedCents = Math.max(
+    0,
+    totalCollectedSimulatedCents - totalRefundedSimulatedCents
+  );
+  const totalOutstandingCents = allocations.reduce((s, a) => s + a.outstandingCents, 0);
+  const paidParticipantsCount = allocations.filter(
+    (a) => a.amountOwedCents > 0 && a.paymentStatus === 'PAID'
+  ).length;
+  const pendingParticipantsCount = allocations.filter(
+    (a) => a.outstandingCents > 0
+  ).length;
+
+  return {
+    orderTotalCents,
+    allocatedTotalCents,
+    isAllocationReconciled: allocatedTotalCents === orderTotalCents,
+    totalCollectedSimulatedCents,
+    totalRefundedSimulatedCents,
+    netSimulatedCollectedCents,
+    totalOutstandingCents,
+    paidParticipantsCount,
+    pendingParticipantsCount,
+    isDemoMode: true
+  };
 }
 
 export const VALID_ORDER_TRANSITIONS: Record<GroupOrderStatus, readonly GroupOrderStatus[]> = {

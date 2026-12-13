@@ -1,57 +1,78 @@
 import type pg from 'pg';
-import type {
-  AuthUserDto,
-  CartItemCustomizationSelectionDto,
-  DeliveryTrackingEventDto,
-  DeliveryTrackingStage,
-  DietaryStyle,
-  DiningCostEstimateDto,
-  DiningHandoffStatus,
-  DiningPlanDto,
-  DiningPlanStatus,
-  DiningShortlistItemDto,
-  GroupDetailDto,
-  GroupInvitationDto,
-  GroupMemberDto,
-  GroupOrderDto,
-  GroupOrderStatus,
-  GroupPreferenceSummaryDto,
-  GroupRole,
-  GroupSummaryDto,
-  InvitationPreviewDto,
-  MemberGroupPreferenceDto,
-  MenuCategoryDto,
-  OrderCartItemDto,
-  OrderCostBreakdownDto,
-  OrderFulfillmentType,
-  OrderParticipantSummaryDto,
-  OrderStatusHistoryDto,
-  RecommendationEcosystem,
-  RecommendationGenerationMode,
-  RecommendationItemDto,
-  RecommendationSessionDto,
-  RestaurantDto,
-  RestaurantProviderMetaDto,
-  UpdateDiningPlanPayload,
-  UpdateGroupOrderPayload,
-  UpdateMemberPreferencePayload,
-  UserProfileDto,
-  VotingOptionDto,
-  VotingSessionDto,
-  VotingSessionStatus
+import {
+  DEMO_PAYMENT_NOTICE,
+  type AuthUserDto,
+  type CartItemCustomizationSelectionDto,
+  type DeliveryTrackingEventDto,
+  type DeliveryTrackingStage,
+  type DietaryStyle,
+  type DiningCostEstimateDto,
+  type DiningHandoffStatus,
+  type DiningPlanDto,
+  type DiningPlanStatus,
+  type DiningShortlistItemDto,
+  type GroupDetailDto,
+  type GroupInvitationDto,
+  type GroupMemberDto,
+  type GroupOrderDto,
+  type GroupOrderStatus,
+  type GroupPreferenceSummaryDto,
+  type GroupRole,
+  type GroupSummaryDto,
+  type InvitationPreviewDto,
+  type MemberGroupPreferenceDto,
+  type MenuCategoryDto,
+  type OrderCartItemDto,
+  type OrderCostBreakdownDto,
+  type OrderFulfillmentType,
+  type OrderParticipantSummaryDto,
+  type OrderStatusHistoryDto,
+  type ParticipantPaymentStatus,
+  type PaymentAllocationDto,
+  type PaymentAttemptDto,
+  type PaymentAttemptStatus,
+  type PaymentLedgerEntryDto,
+  type PaymentLedgerEventType,
+  type PaymentMethodPlaceholder,
+  type PaymentOrderSnapshotDto,
+  type PaymentOrderSnapshotItemDto,
+  type PaymentRefundDto,
+  type PaymentRefundStatus,
+  type PaymentReminderDto,
+  type PaymentSessionDto,
+  type PaymentSessionStatus,
+  type PaymentSplitStrategy,
+  type RecommendationEcosystem,
+  type RecommendationGenerationMode,
+  type RecommendationItemDto,
+  type RecommendationSessionDto,
+  type RestaurantDto,
+  type RestaurantProviderMetaDto,
+  type UpdateDiningPlanPayload,
+  type UpdateGroupOrderPayload,
+  type UpdateMemberPreferencePayload,
+  type UserProfileDto,
+  type VotingOptionDto,
+  type VotingSessionDto,
+  type VotingSessionStatus
 } from '@squadchoice/shared';
 import { calculateOrderCostBreakdown } from '../engine/orderCost.js';
 import { AppError } from '../utils/apiResponse.js';
 import {
+  buildPaymentReconciliation,
   deriveDiningVotingState,
   inferDietaryStyleFromProfile,
   VALID_ORDER_TRANSITIONS,
   type AddDeliveryTrackingEventInput,
   type AddOrderCartItemInput,
+  type ApplyPaymentStrategyInput,
+  type CancelPaymentSessionInput,
   type CreateDiningPlanInput,
   type CreateGroupInput,
   type CreateGroupOrderInput,
   type CreateInvitationInput,
+  type CreatePaymentReminderInput,
+  type CreatePaymentSessionInput,
   type CreateRecommendationSessionInput,
   type CreateUserInput,
   type CreateVotingSessionInput,
@@ -60,6 +81,8 @@ import {
   type LinkDiningVotingSessionInput,
   type MembershipRecord,
   type RecordDiningHandoffInput,
+  type RecordPaymentAttemptInput,
+  type RefundPaymentAllocationInput,
   type RemoveOrderCartItemInput,
   type SaveDiningShortlistInput,
   type StoredUserWithHash,
@@ -3671,5 +3694,1292 @@ export class PostgresDataStore implements DataStore {
     const updated = await this.getGroupOrder(input.orderId);
     if (!updated) throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
     return updated;
+  }
+
+  // ==========================================
+  // Part 6: SquadPay Sessions, Allocations, Ledger, Refunds & Reminders
+  // ==========================================
+
+  private async hydratePaymentSessions(
+    rows: Array<{
+      id: string;
+      order_id: string;
+      group_id: string;
+      group_name: string;
+      created_by_user_id: string;
+      split_strategy: PaymentSplitStrategy;
+      allocation_version: number;
+      status: PaymentSessionStatus;
+      provider_id: string;
+      total_amount_cents: string | number;
+      order_snapshot_json: PaymentOrderSnapshotDto;
+      expires_at: Date | string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>
+  ): Promise<PaymentSessionDto[]> {
+    if (rows.length === 0) return [];
+    const sessionIds = rows.map((r) => r.id);
+
+    const allocsRes = await this.pool.query<{
+      id: string;
+      payment_session_id: string;
+      user_id: string;
+      full_name: string;
+      avatar_url: string | null;
+      group_role: GroupRole | null;
+      strategy: PaymentSplitStrategy;
+      allocation_version: number;
+      item_subtotal_cents: string | number;
+      tax_allocation_cents: string | number;
+      delivery_allocation_cents: string | number;
+      packaging_allocation_cents: string | number;
+      discount_allocation_cents: string | number;
+      amount_owed_cents: string | number;
+      amount_paid_cents: string | number;
+      amount_refunded_cents: string | number;
+      payment_status: ParticipantPaymentStatus;
+      line_items_json: PaymentOrderSnapshotItemDto[];
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `
+      SELECT
+        pa.*,
+        p.full_name,
+        p.avatar_url,
+        gm.role AS group_role
+      FROM payment_allocations pa
+      INNER JOIN user_profiles p ON p.user_id = pa.user_id
+      INNER JOIN payment_sessions ps ON ps.id = pa.payment_session_id
+      LEFT JOIN group_memberships gm ON gm.group_id = ps.group_id AND gm.user_id = pa.user_id
+      WHERE pa.payment_session_id = ANY($1::uuid[])
+      ORDER BY (gm.role = 'HOST') DESC, pa.created_at ASC
+      `,
+      [sessionIds]
+    );
+
+    const attemptsRes = await this.pool.query<{
+      id: string;
+      payment_session_id: string;
+      allocation_id: string;
+      user_id: string;
+      user_name: string;
+      amount_cents: string | number;
+      provider_id: string;
+      payment_method_placeholder: PaymentMethodPlaceholder;
+      idempotency_key: string;
+      transaction_reference: string;
+      status: PaymentAttemptStatus;
+      failure_reason: string | null;
+      created_at: Date | string;
+      completed_at: Date | string | null;
+    }>(
+      `
+      SELECT pa.*, p.full_name AS user_name
+      FROM payment_attempts pa
+      INNER JOIN user_profiles p ON p.user_id = pa.user_id
+      WHERE pa.payment_session_id = ANY($1::uuid[])
+      ORDER BY pa.created_at DESC
+      `,
+      [sessionIds]
+    );
+
+    const ledgerRes = await this.pool.query<{
+      id: string;
+      payment_session_id: string;
+      user_id: string;
+      user_name: string;
+      payment_attempt_id: string | null;
+      event_type: PaymentLedgerEventType;
+      amount_cents: string | number;
+      transaction_reference: string;
+      status: string;
+      idempotency_key: string | null;
+      notes: string;
+      created_at: Date | string;
+    }>(
+      `
+      SELECT ple.*, p.full_name AS user_name
+      FROM payment_ledger_entries ple
+      INNER JOIN user_profiles p ON p.user_id = ple.user_id
+      WHERE ple.payment_session_id = ANY($1::uuid[])
+      ORDER BY ple.created_at ASC
+      `,
+      [sessionIds]
+    );
+
+    const refundsRes = await this.pool.query<{
+      id: string;
+      payment_session_id: string;
+      allocation_id: string;
+      user_id: string;
+      user_name: string;
+      payment_attempt_id: string;
+      initiated_by_user_id: string;
+      amount_cents: string | number;
+      reason: string;
+      status: PaymentRefundStatus;
+      transaction_reference: string;
+      created_at: Date | string;
+    }>(
+      `
+      SELECT pr.*, p.full_name AS user_name
+      FROM payment_refunds pr
+      INNER JOIN user_profiles p ON p.user_id = pr.user_id
+      WHERE pr.payment_session_id = ANY($1::uuid[])
+      ORDER BY pr.created_at DESC
+      `,
+      [sessionIds]
+    );
+
+    const remindersRes = await this.pool.query<{
+      id: string;
+      payment_session_id: string;
+      target_user_id: string;
+      target_user_name: string;
+      sent_by_user_id: string;
+      sent_by_user_name: string;
+      outstanding_cents: string | number;
+      message: string;
+      created_at: Date | string;
+    }>(
+      `
+      SELECT
+        pr.*,
+        tp.full_name AS target_user_name,
+        sp.full_name AS sent_by_user_name
+      FROM payment_reminders pr
+      INNER JOIN user_profiles tp ON tp.user_id = pr.target_user_id
+      INNER JOIN user_profiles sp ON sp.user_id = pr.sent_by_user_id
+      WHERE pr.payment_session_id = ANY($1::uuid[])
+      ORDER BY pr.created_at DESC
+      `,
+      [sessionIds]
+    );
+
+    const allocMap = new Map<string, PaymentAllocationDto[]>();
+    for (const a of allocsRes.rows) {
+      const owed = Number(a.amount_owed_cents);
+      const paid = Number(a.amount_paid_cents);
+      const list = allocMap.get(a.payment_session_id) ?? [];
+      list.push({
+        id: a.id,
+        paymentSessionId: a.payment_session_id,
+        userId: a.user_id,
+        fullName: a.full_name,
+        avatarUrl: a.avatar_url,
+        role: a.group_role ?? 'MEMBER',
+        strategy: a.strategy,
+        allocationVersion: a.allocation_version,
+        itemSubtotalCents: Number(a.item_subtotal_cents),
+        taxAllocationCents: Number(a.tax_allocation_cents),
+        deliveryAllocationCents: Number(a.delivery_allocation_cents),
+        packagingAllocationCents: Number(a.packaging_allocation_cents),
+        discountAllocationCents: Number(a.discount_allocation_cents),
+        amountOwedCents: owed,
+        amountPaidCents: paid,
+        amountRefundedCents: Number(a.amount_refunded_cents),
+        outstandingCents: Math.max(0, owed - paid),
+        paymentStatus: a.payment_status,
+        lineItems: a.line_items_json ?? [],
+        createdAt: toIso(a.created_at),
+        updatedAt: toIso(a.updated_at)
+      });
+      allocMap.set(a.payment_session_id, list);
+    }
+
+    const attemptMap = new Map<string, PaymentAttemptDto[]>();
+    for (const at of attemptsRes.rows) {
+      const list = attemptMap.get(at.payment_session_id) ?? [];
+      list.push({
+        id: at.id,
+        paymentSessionId: at.payment_session_id,
+        allocationId: at.allocation_id,
+        userId: at.user_id,
+        userName: at.user_name,
+        amountCents: Number(at.amount_cents),
+        currency: 'USD',
+        providerId: at.provider_id,
+        paymentMethodPlaceholder: at.payment_method_placeholder,
+        idempotencyKey: at.idempotency_key,
+        transactionReference: at.transaction_reference,
+        status: at.status,
+        failureReason: at.failure_reason,
+        isSimulated: true,
+        createdAt: toIso(at.created_at),
+        completedAt: at.completed_at ? toIso(at.completed_at) : null
+      });
+      attemptMap.set(at.payment_session_id, list);
+    }
+
+    const ledgerMap = new Map<string, PaymentLedgerEntryDto[]>();
+    for (const le of ledgerRes.rows) {
+      const list = ledgerMap.get(le.payment_session_id) ?? [];
+      list.push({
+        id: le.id,
+        paymentSessionId: le.payment_session_id,
+        userId: le.user_id,
+        userName: le.user_name,
+        paymentAttemptId: le.payment_attempt_id,
+        eventType: le.event_type,
+        amountCents: Number(le.amount_cents),
+        currency: 'USD',
+        transactionReference: le.transaction_reference,
+        status: le.status,
+        idempotencyKey: le.idempotency_key,
+        notes: le.notes,
+        isSimulated: true,
+        createdAt: toIso(le.created_at)
+      });
+      ledgerMap.set(le.payment_session_id, list);
+    }
+
+    const refundMap = new Map<string, PaymentRefundDto[]>();
+    for (const rf of refundsRes.rows) {
+      const list = refundMap.get(rf.payment_session_id) ?? [];
+      list.push({
+        id: rf.id,
+        paymentSessionId: rf.payment_session_id,
+        allocationId: rf.allocation_id,
+        userId: rf.user_id,
+        userName: rf.user_name,
+        paymentAttemptId: rf.payment_attempt_id,
+        initiatedByUserId: rf.initiated_by_user_id,
+        amountCents: Number(rf.amount_cents),
+        currency: 'USD',
+        reason: rf.reason,
+        status: rf.status,
+        transactionReference: rf.transaction_reference,
+        isSimulated: true,
+        createdAt: toIso(rf.created_at)
+      });
+      refundMap.set(rf.payment_session_id, list);
+    }
+
+    const reminderMap = new Map<string, PaymentReminderDto[]>();
+    for (const rm of remindersRes.rows) {
+      const list = reminderMap.get(rm.payment_session_id) ?? [];
+      list.push({
+        id: rm.id,
+        paymentSessionId: rm.payment_session_id,
+        targetUserId: rm.target_user_id,
+        targetUserName: rm.target_user_name,
+        sentByUserId: rm.sent_by_user_id,
+        sentByUserName: rm.sent_by_user_name,
+        outstandingCents: Number(rm.outstanding_cents),
+        message: rm.message,
+        channel: 'IN_APP_ONLY',
+        createdAt: toIso(rm.created_at)
+      });
+      reminderMap.set(rm.payment_session_id, list);
+    }
+
+    return rows.map((row) => {
+      const totalCents = Number(row.total_amount_cents);
+      const expiresAtIso = row.expires_at ? toIso(row.expires_at) : null;
+      const isExpired = Boolean(
+        expiresAtIso &&
+          new Date(expiresAtIso).getTime() <= Date.now() &&
+          !['PAID', 'CANCELLED', 'EXPIRED'].includes(row.status)
+      );
+      const effectiveStatus: PaymentSessionStatus = isExpired ? 'EXPIRED' : row.status;
+      const allocations = (allocMap.get(row.id) ?? []).map((a) => ({
+        ...a,
+        outstandingCents:
+          effectiveStatus === 'CANCELLED' || effectiveStatus === 'EXPIRED'
+            ? 0
+            : a.outstandingCents
+      }));
+
+      return {
+        id: row.id,
+        orderId: row.order_id,
+        groupId: row.group_id,
+        groupName: row.group_name,
+        createdByUserId: row.created_by_user_id,
+        currency: 'USD',
+        splitStrategy: row.split_strategy,
+        allocationVersion: row.allocation_version,
+        status: effectiveStatus,
+        isDemoMode: true,
+        demoNotice: DEMO_PAYMENT_NOTICE,
+        providerId: row.provider_id,
+        totalAmountCents: totalCents,
+        expiresAt: expiresAtIso,
+        isExpired,
+        orderSnapshot: row.order_snapshot_json,
+        allocations,
+        attempts: attemptMap.get(row.id) ?? [],
+        ledgerEntries: ledgerMap.get(row.id) ?? [],
+        refunds: refundMap.get(row.id) ?? [],
+        reminders: reminderMap.get(row.id) ?? [],
+        reconciliation: buildPaymentReconciliation(totalCents, allocations),
+        createdAt: toIso(row.created_at),
+        updatedAt: toIso(row.updated_at)
+      };
+    });
+  }
+
+  public async createPaymentSession(
+    input: CreatePaymentSessionInput
+  ): Promise<PaymentSessionDto> {
+    const client = await this.pool.connect();
+    let sessionId = '';
+    try {
+      await client.query('BEGIN');
+
+      const sessRes = await client.query<{ id: string }>(
+        `
+        INSERT INTO payment_sessions (
+          order_id, group_id, created_by_user_id, split_strategy,
+          allocation_version, status, provider_id, total_amount_cents,
+          order_snapshot_json, expires_at
+        )
+        VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8::jsonb, $9)
+        RETURNING id
+        `,
+        [
+          input.orderId,
+          input.groupId,
+          input.createdByUserId,
+          input.splitStrategy,
+          input.initialStatus,
+          input.providerId,
+          input.orderSnapshot.totalCents,
+          JSON.stringify(input.orderSnapshot),
+          input.expiresAt
+        ]
+      );
+      sessionId = sessRes.rows[0].id;
+
+      for (const a of input.allocations) {
+        await client.query(
+          `
+          INSERT INTO payment_allocations (
+            payment_session_id, user_id, strategy, allocation_version,
+            item_subtotal_cents, tax_allocation_cents, delivery_allocation_cents,
+            packaging_allocation_cents, discount_allocation_cents, amount_owed_cents,
+            payment_status, line_items_json
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+          `,
+          [
+            sessionId,
+            a.userId,
+            a.strategy,
+            a.allocationVersion,
+            a.itemSubtotalCents,
+            a.taxAllocationCents,
+            a.deliveryAllocationCents,
+            a.packagingAllocationCents,
+            a.discountAllocationCents,
+            a.amountOwedCents,
+            a.paymentStatus,
+            JSON.stringify(a.lineItems)
+          ]
+        );
+
+        if (a.amountOwedCents > 0) {
+          await client.query(
+            `
+            INSERT INTO payment_ledger_entries (
+              payment_session_id, user_id, event_type, amount_cents,
+              transaction_reference, status, notes, is_simulated
+            )
+            VALUES ($1, $2, 'OBLIGATION_CREATED', $3, $4, 'RECORDED', $5, true)
+            `,
+            [
+              sessionId,
+              a.userId,
+              a.amountOwedCents,
+              `OBL-V1-${a.userId.slice(0, 6).toUpperCase()}`,
+              `Initial ${input.splitStrategy} allocation v1 created`
+            ]
+          );
+        }
+      }
+
+      await client.query(
+        `
+        INSERT INTO payment_provider_events (
+          payment_session_id, provider_id, event_name, payload_json, is_simulated
+        )
+        VALUES ($1, $2, 'SESSION_CREATED', $3::jsonb, true)
+        `,
+        [
+          sessionId,
+          input.providerId,
+          JSON.stringify({ strategy: input.splitStrategy, totalCents: input.orderSnapshot.totalCents })
+        ]
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const pgCode = (error as { code?: string }).code;
+      if (pgCode === '23505') {
+        throw new AppError(
+          'An active or completed payment session already exists for this order.',
+          409,
+          'PAYMENT_SESSION_ALREADY_EXISTS'
+        );
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const created = await this.getPaymentSession(sessionId);
+    if (!created) {
+      throw new AppError('Failed to load created payment session.', 500, 'PAYMENT_SESSION_LOAD_FAILED');
+    }
+    return created;
+  }
+
+  public async listPaymentSessionsForUser(userId: string): Promise<PaymentSessionDto[]> {
+    const res = await this.pool.query(
+      `
+      SELECT ps.*, g.name AS group_name
+      FROM payment_sessions ps
+      INNER JOIN groups g ON g.id = ps.group_id
+      INNER JOIN group_memberships gm ON gm.group_id = ps.group_id AND gm.user_id = $1
+      ORDER BY ps.created_at DESC
+      LIMIT 40
+      `,
+      [userId]
+    );
+    return this.hydratePaymentSessions(res.rows);
+  }
+
+  public async listPaymentSessionsForGroup(groupId: string): Promise<PaymentSessionDto[]> {
+    const res = await this.pool.query(
+      `
+      SELECT ps.*, g.name AS group_name
+      FROM payment_sessions ps
+      INNER JOIN groups g ON g.id = ps.group_id
+      WHERE ps.group_id = $1
+      ORDER BY ps.created_at DESC
+      LIMIT 40
+      `,
+      [groupId]
+    );
+    return this.hydratePaymentSessions(res.rows);
+  }
+
+  public async getPaymentSession(sessionId: string): Promise<PaymentSessionDto | null> {
+    const res = await this.pool.query(
+      `
+      SELECT ps.*, g.name AS group_name
+      FROM payment_sessions ps
+      INNER JOIN groups g ON g.id = ps.group_id
+      WHERE ps.id = $1
+      LIMIT 1
+      `,
+      [sessionId]
+    );
+    if (res.rows.length === 0) return null;
+    const hydrated = await this.hydratePaymentSessions(res.rows);
+    return hydrated[0] ?? null;
+  }
+
+  public async getPaymentSessionByOrderId(orderId: string): Promise<PaymentSessionDto | null> {
+    const res = await this.pool.query(
+      `
+      SELECT ps.*, g.name AS group_name
+      FROM payment_sessions ps
+      INNER JOIN groups g ON g.id = ps.group_id
+      WHERE ps.order_id = $1
+      ORDER BY (ps.status NOT IN ('CANCELLED', 'EXPIRED')) DESC, ps.created_at DESC
+      LIMIT 1
+      `,
+      [orderId]
+    );
+    if (res.rows.length === 0) return null;
+    const hydrated = await this.hydratePaymentSessions(res.rows);
+    return hydrated[0] ?? null;
+  }
+
+  public async applyPaymentStrategyAllocations(
+    input: ApplyPaymentStrategyInput
+  ): Promise<PaymentSessionDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const sessRes = await client.query<{
+        status: PaymentSessionStatus;
+        allocation_version: number;
+        expires_at: Date | null;
+      }>(
+        `
+        SELECT status, allocation_version, expires_at
+        FROM payment_sessions
+        WHERE id = $1
+        FOR UPDATE
+        `,
+        [input.sessionId]
+      );
+      const sess = sessRes.rows[0];
+      if (!sess) {
+        throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+      }
+
+      if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
+        await client.query(
+          "UPDATE payment_sessions SET status = 'EXPIRED', updated_at = now() WHERE id = $1",
+          [input.sessionId]
+        );
+        await client.query('COMMIT');
+        throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
+      }
+
+      if (!['CREATED', 'ALLOCATED', 'AWAITING_PAYMENT'].includes(sess.status)) {
+        throw new AppError(
+          `Cannot change payment strategy while session status is ${sess.status}.`,
+          409,
+          'STRATEGY_LOCKED_AFTER_PAYMENT'
+        );
+      }
+
+      const paidCountRes = await client.query<{ cnt: string }>(
+        "SELECT count(*)::text AS cnt FROM payment_attempts WHERE payment_session_id = $1 AND status = 'SUCCEEDED'",
+        [input.sessionId]
+      );
+      if (Number(paidCountRes.rows[0]?.cnt ?? 0) > 0) {
+        throw new AppError(
+          'Cannot change split strategy after simulated payments have succeeded.',
+          409,
+          'STRATEGY_LOCKED_AFTER_PAYMENT'
+        );
+      }
+
+      const nextVersion = sess.allocation_version + 1;
+      const nextStatus: PaymentSessionStatus = input.openForCheckout
+        ? 'AWAITING_PAYMENT'
+        : 'ALLOCATED';
+
+      await client.query(
+        `
+        UPDATE payment_sessions
+        SET
+          split_strategy = $2,
+          allocation_version = $3,
+          status = $4,
+          updated_at = now()
+        WHERE id = $1
+        `,
+        [input.sessionId, input.splitStrategy, nextVersion, nextStatus]
+      );
+
+      await client.query('DELETE FROM payment_allocations WHERE payment_session_id = $1', [
+        input.sessionId
+      ]);
+
+      for (const a of input.allocations) {
+        await client.query(
+          `
+          INSERT INTO payment_allocations (
+            payment_session_id, user_id, strategy, allocation_version,
+            item_subtotal_cents, tax_allocation_cents, delivery_allocation_cents,
+            packaging_allocation_cents, discount_allocation_cents, amount_owed_cents,
+            payment_status, line_items_json
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+          `,
+          [
+            input.sessionId,
+            a.userId,
+            a.strategy,
+            nextVersion,
+            a.itemSubtotalCents,
+            a.taxAllocationCents,
+            a.deliveryAllocationCents,
+            a.packagingAllocationCents,
+            a.discountAllocationCents,
+            a.amountOwedCents,
+            a.paymentStatus,
+            JSON.stringify(a.lineItems)
+          ]
+        );
+
+        if (a.amountOwedCents > 0) {
+          await client.query(
+            `
+            INSERT INTO payment_ledger_entries (
+              payment_session_id, user_id, event_type, amount_cents,
+              transaction_reference, status, notes, is_simulated
+            )
+            VALUES ($1, $2, 'OBLIGATION_CREATED', $3, $4, 'RECORDED', $5, true)
+            `,
+            [
+              input.sessionId,
+              a.userId,
+              a.amountOwedCents,
+              `OBL-V${nextVersion}-${a.userId.slice(0, 6).toUpperCase()}`,
+              `Updated ${input.splitStrategy} allocation v${nextVersion}`
+            ]
+          );
+        }
+      }
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getPaymentSession(input.sessionId);
+    if (!updated) throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    return updated;
+  }
+
+  public async recordPaymentAttempt(input: RecordPaymentAttemptInput): Promise<{
+    session: PaymentSessionDto;
+    attempt: PaymentAttemptDto;
+    idempotentReplay: boolean;
+  }> {
+    const client = await this.pool.connect();
+    let attemptId = '';
+    let idempotentReplay = false;
+
+    try {
+      await client.query('BEGIN');
+
+      const existingAttemptRes = await client.query<{ id: string }>(
+        `
+        SELECT id
+        FROM payment_attempts
+        WHERE payment_session_id = $1 AND user_id = $2 AND idempotency_key = $3
+        LIMIT 1
+        `,
+        [input.sessionId, input.userId, input.idempotencyKey]
+      );
+      if (existingAttemptRes.rows[0]) {
+        attemptId = existingAttemptRes.rows[0].id;
+        idempotentReplay = true;
+        await client.query('COMMIT');
+      } else {
+        const sessRes = await client.query<{
+          status: PaymentSessionStatus;
+          expires_at: Date | null;
+        }>(
+          'SELECT status, expires_at FROM payment_sessions WHERE id = $1 FOR UPDATE',
+          [input.sessionId]
+        );
+        const sess = sessRes.rows[0];
+        if (!sess) {
+          throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+        }
+
+        if (sess.expires_at && sess.expires_at.getTime() <= Date.now()) {
+          await client.query(
+            "UPDATE payment_sessions SET status = 'EXPIRED', updated_at = now() WHERE id = $1",
+            [input.sessionId]
+          );
+          await client.query('COMMIT');
+          throw new AppError('This payment session has expired.', 409, 'PAYMENT_SESSION_EXPIRED');
+        }
+
+        if (!['ALLOCATED', 'AWAITING_PAYMENT', 'PARTIALLY_PAID'].includes(sess.status)) {
+          throw new AppError(
+            `Cannot initiate payment while session status is ${sess.status}.`,
+            409,
+            'PAYMENT_SESSION_NOT_PAYABLE'
+          );
+        }
+
+        const allocRes = await client.query<{
+          id: string;
+          amount_owed_cents: string | number;
+          amount_paid_cents: string | number;
+          payment_status: ParticipantPaymentStatus;
+        }>(
+          `
+          SELECT id, amount_owed_cents, amount_paid_cents, payment_status
+          FROM payment_allocations
+          WHERE payment_session_id = $1 AND user_id = $2
+          FOR UPDATE
+          `,
+          [input.sessionId, input.userId]
+        );
+        const alloc = allocRes.rows[0];
+        if (!alloc) {
+          throw new AppError(
+            'No payment allocation exists for this user in the session.',
+            404,
+            'ALLOCATION_NOT_FOUND'
+          );
+        }
+
+        const owedCents = Number(alloc.amount_owed_cents);
+        const paidCents = Number(alloc.amount_paid_cents);
+        if (owedCents <= 0) {
+          throw new AppError(
+            'Your payment obligation for this split strategy is $0.00.',
+            400,
+            'ZERO_PAYMENT_OBLIGATION'
+          );
+        }
+        if (alloc.payment_status === 'PAID' || paidCents >= owedCents) {
+          throw new AppError(
+            'Your payment obligation has already been settled in simulation.',
+            409,
+            'ALREADY_PAID'
+          );
+        }
+
+        const amountToPay = owedCents - paidCents;
+        const simResult = await input.executeSimulation(amountToPay);
+
+        const attRes = await client.query<{ id: string }>(
+          `
+          INSERT INTO payment_attempts (
+            payment_session_id, allocation_id, user_id, amount_cents,
+            provider_id, payment_method_placeholder, idempotency_key,
+            transaction_reference, status, failure_reason, is_simulated, completed_at
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, now())
+          RETURNING id
+          `,
+          [
+            input.sessionId,
+            alloc.id,
+            input.userId,
+            amountToPay,
+            input.providerId,
+            input.paymentMethodPlaceholder,
+            input.idempotencyKey,
+            simResult.transactionReference,
+            simResult.status,
+            simResult.failureReason
+          ]
+        );
+        attemptId = attRes.rows[0].id;
+
+        await client.query(
+          `
+          INSERT INTO payment_ledger_entries (
+            payment_session_id, user_id, payment_attempt_id, event_type,
+            amount_cents, transaction_reference, status, idempotency_key, notes, is_simulated
+          )
+          VALUES ($1, $2, $3, 'PAYMENT_ATTEMPT_INITIATED', $4, $5, 'INITIATED', $6, $7, true)
+          `,
+          [
+            input.sessionId,
+            input.userId,
+            attemptId,
+            amountToPay,
+            simResult.transactionReference,
+            input.idempotencyKey,
+            `Simulated ${input.paymentMethodPlaceholder} checkout initiated`
+          ]
+        );
+
+        if (simResult.status === 'SUCCEEDED') {
+          await client.query(
+            `
+            UPDATE payment_allocations
+            SET amount_paid_cents = amount_owed_cents, payment_status = 'PAID', updated_at = now()
+            WHERE id = $1
+            `,
+            [alloc.id]
+          );
+          await client.query(
+            `
+            INSERT INTO payment_ledger_entries (
+              payment_session_id, user_id, payment_attempt_id, event_type,
+              amount_cents, transaction_reference, status, idempotency_key, notes, is_simulated
+            )
+            VALUES ($1, $2, $3, 'PAYMENT_SIMULATION_SUCCEEDED', $4, $5, 'SUCCEEDED', $6, $7, true)
+            `,
+            [
+              input.sessionId,
+              input.userId,
+              attemptId,
+              amountToPay,
+              simResult.transactionReference,
+              input.idempotencyKey,
+              'Simulated payment succeeded (no real money charged or transferred).'
+            ]
+          );
+        } else {
+          await client.query(
+            "UPDATE payment_allocations SET payment_status = 'FAILED', updated_at = now() WHERE id = $1",
+            [alloc.id]
+          );
+          await client.query(
+            `
+            INSERT INTO payment_ledger_entries (
+              payment_session_id, user_id, payment_attempt_id, event_type,
+              amount_cents, transaction_reference, status, idempotency_key, notes, is_simulated
+            )
+            VALUES ($1, $2, $3, 'PAYMENT_SIMULATION_FAILED', $4, $5, 'FAILED', $6, $7, true)
+            `,
+            [
+              input.sessionId,
+              input.userId,
+              attemptId,
+              amountToPay,
+              simResult.transactionReference,
+              input.idempotencyKey,
+              simResult.failureReason ?? 'Simulated payment failed.'
+            ]
+          );
+        }
+
+        await client.query(
+          `
+          INSERT INTO payment_provider_events (
+            payment_session_id, payment_attempt_id, provider_id, event_name, payload_json, is_simulated
+          )
+          VALUES ($1, $2, $3, $4, $5::jsonb, true)
+          `,
+          [
+            input.sessionId,
+            attemptId,
+            input.providerId,
+            simResult.status === 'SUCCEEDED' ? 'PAYMENT_SUCCEEDED' : 'PAYMENT_FAILED',
+            JSON.stringify(simResult.providerPayload)
+          ]
+        );
+
+        const summaryRes = await client.query<{
+          payable_cnt: string;
+          paid_cnt: string;
+          any_paid_cnt: string;
+        }>(
+          `
+          SELECT
+            count(*) FILTER (WHERE amount_owed_cents > 0)::text AS payable_cnt,
+            count(*) FILTER (WHERE amount_owed_cents > 0 AND payment_status = 'PAID')::text AS paid_cnt,
+            count(*) FILTER (WHERE amount_paid_cents > 0)::text AS any_paid_cnt
+          FROM payment_allocations
+          WHERE payment_session_id = $1
+          `,
+          [input.sessionId]
+        );
+        const payableCnt = Number(summaryRes.rows[0]?.payable_cnt ?? 0);
+        const paidCnt = Number(summaryRes.rows[0]?.paid_cnt ?? 0);
+        const anyPaidCnt = Number(summaryRes.rows[0]?.any_paid_cnt ?? 0);
+
+        const nextSessionStatus: PaymentSessionStatus =
+          payableCnt > 0 && paidCnt === payableCnt
+            ? 'PAID'
+            : anyPaidCnt > 0
+              ? 'PARTIALLY_PAID'
+              : 'AWAITING_PAYMENT';
+
+        await client.query(
+          'UPDATE payment_sessions SET status = $2, updated_at = now() WHERE id = $1',
+          [input.sessionId, nextSessionStatus]
+        );
+
+        await client.query('COMMIT');
+      }
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const session = await this.getPaymentSession(input.sessionId);
+    if (!session) {
+      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+    const attempt = session.attempts.find((a) => a.id === attemptId) ?? session.attempts[0];
+    return { session, attempt, idempotentReplay };
+  }
+
+  public async refundPaymentAllocation(
+    input: RefundPaymentAllocationInput
+  ): Promise<PaymentSessionDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const allocRes = await client.query<{
+        id: string;
+        amount_paid_cents: string | number;
+        amount_refunded_cents: string | number;
+      }>(
+        `
+        SELECT id, amount_paid_cents, amount_refunded_cents
+        FROM payment_allocations
+        WHERE payment_session_id = $1 AND user_id = $2
+        FOR UPDATE
+        `,
+        [input.sessionId, input.targetUserId]
+      );
+      const alloc = allocRes.rows[0];
+      if (!alloc) {
+        throw new AppError('Participant allocation not found.', 404, 'ALLOCATION_NOT_FOUND');
+      }
+
+      const paid = Number(alloc.amount_paid_cents);
+      const refunded = Number(alloc.amount_refunded_cents);
+      const refundable = paid - refunded;
+      if (refundable <= 0) {
+        throw new AppError(
+          'No refundable simulated balance remains for this participant.',
+          400,
+          'NO_REFUNDABLE_BALANCE'
+        );
+      }
+
+      const refundAmount = input.amountCents ?? refundable;
+      if (refundAmount <= 0 || refundAmount > refundable) {
+        throw new AppError(
+          `Refund amount must be between 1 and ${refundable} cents.`,
+          400,
+          'REFUND_EXCEEDS_PAID'
+        );
+      }
+
+      const attemptRes = await client.query<{
+        id: string;
+        transaction_reference: string;
+      }>(
+        `
+        SELECT id, transaction_reference
+        FROM payment_attempts
+        WHERE payment_session_id = $1 AND user_id = $2 AND status = 'SUCCEEDED'
+        ORDER BY created_at DESC
+        LIMIT 1
+        `,
+        [input.sessionId, input.targetUserId]
+      );
+      const attempt = attemptRes.rows[0];
+      if (!attempt) {
+        throw new AppError('Original succeeded payment attempt not found.', 404, 'ATTEMPT_NOT_FOUND');
+      }
+
+      const simRefund = await input.executeRefund({
+        amountCents: refundAmount,
+        originalTransactionRef: attempt.transaction_reference
+      });
+
+      await client.query(
+        `
+        INSERT INTO payment_refunds (
+          payment_session_id, allocation_id, user_id, payment_attempt_id,
+          initiated_by_user_id, amount_cents, reason, status, transaction_reference, is_simulated
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
+        `,
+        [
+          input.sessionId,
+          alloc.id,
+          input.targetUserId,
+          attempt.id,
+          input.initiatedByUserId,
+          refundAmount,
+          input.reason,
+          simRefund.status,
+          simRefund.transactionReference
+        ]
+      );
+
+      const newRefundedTotal = refunded + refundAmount;
+      const nextStatus: ParticipantPaymentStatus =
+        newRefundedTotal >= paid ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
+
+      await client.query(
+        `
+        UPDATE payment_allocations
+        SET amount_refunded_cents = $2, payment_status = $3, updated_at = now()
+        WHERE id = $1
+        `,
+        [alloc.id, newRefundedTotal, nextStatus]
+      );
+
+      await client.query(
+        `
+        INSERT INTO payment_ledger_entries (
+          payment_session_id, user_id, payment_attempt_id, event_type,
+          amount_cents, transaction_reference, status, notes, is_simulated
+        )
+        VALUES ($1, $2, $3, 'PAYMENT_REFUNDED', $4, $5, 'REFUNDED', $6, true)
+        `,
+        [
+          input.sessionId,
+          input.targetUserId,
+          attempt.id,
+          refundAmount,
+          simRefund.transactionReference,
+          `Simulated refund: ${input.reason} (no real bank/UPI transfer).`
+        ]
+      );
+
+      await client.query('UPDATE payment_sessions SET updated_at = now() WHERE id = $1', [
+        input.sessionId
+      ]);
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getPaymentSession(input.sessionId);
+    if (!updated) throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    return updated;
+  }
+
+  public async cancelPaymentSession(
+    input: CancelPaymentSessionInput
+  ): Promise<PaymentSessionDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const sessRes = await client.query<{ status: PaymentSessionStatus }>(
+        'SELECT status FROM payment_sessions WHERE id = $1 FOR UPDATE',
+        [input.sessionId]
+      );
+      const sess = sessRes.rows[0];
+      if (!sess) {
+        throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+      }
+      if (['PAID', 'CANCELLED', 'EXPIRED'].includes(sess.status)) {
+        throw new AppError(
+          `Cannot cancel payment session in ${sess.status} state.`,
+          409,
+          'CANNOT_CANCEL_SESSION'
+        );
+      }
+
+      const allocsRes = await client.query<{
+        id: string;
+        user_id: string;
+        amount_owed_cents: string | number;
+        amount_paid_cents: string | number;
+        amount_refunded_cents: string | number;
+        payment_status: ParticipantPaymentStatus;
+      }>(
+        'SELECT * FROM payment_allocations WHERE payment_session_id = $1 FOR UPDATE',
+        [input.sessionId]
+      );
+
+      for (const alloc of allocsRes.rows) {
+        const paid = Number(alloc.amount_paid_cents);
+        const refunded = Number(alloc.amount_refunded_cents);
+        const refundable = paid - refunded;
+        if (refundable > 0) {
+          const attRes = await client.query<{
+            id: string;
+            transaction_reference: string;
+          }>(
+            `
+            SELECT id, transaction_reference
+            FROM payment_attempts
+            WHERE payment_session_id = $1 AND user_id = $2 AND status = 'SUCCEEDED'
+            ORDER BY created_at DESC
+            LIMIT 1
+            `,
+            [input.sessionId, alloc.user_id]
+          );
+          const attempt = attRes.rows[0];
+          if (attempt) {
+            const simRefund = await input.executeRefund({
+              userId: alloc.user_id,
+              amountCents: refundable,
+              originalTransactionRef: attempt.transaction_reference
+            });
+            await client.query(
+              `
+              INSERT INTO payment_refunds (
+                payment_session_id, allocation_id, user_id, payment_attempt_id,
+                initiated_by_user_id, amount_cents, reason, status, transaction_reference, is_simulated
+              )
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
+              `,
+              [
+                input.sessionId,
+                alloc.id,
+                alloc.user_id,
+                attempt.id,
+                input.actorUserId,
+                refundable,
+                input.reason || 'Session cancelled after partial payment',
+                simRefund.status,
+                simRefund.transactionReference
+              ]
+            );
+            await client.query(
+              `
+              UPDATE payment_allocations
+              SET amount_refunded_cents = $2, payment_status = 'REFUNDED', updated_at = now()
+              WHERE id = $1
+              `,
+              [alloc.id, paid, ]
+            );
+            await client.query(
+              `
+              INSERT INTO payment_ledger_entries (
+                payment_session_id, user_id, payment_attempt_id, event_type,
+                amount_cents, transaction_reference, status, notes, is_simulated
+              )
+              VALUES ($1, $2, $3, 'PAYMENT_REFUNDED', $4, $5, 'REFUNDED', $6, true)
+              `,
+              [
+                input.sessionId,
+                alloc.user_id,
+                attempt.id,
+                refundable,
+                simRefund.transactionReference,
+                `Auto-refund on session cancellation: ${input.reason}`
+              ]
+            );
+          }
+        } else if (['PENDING', 'FAILED'].includes(alloc.payment_status)) {
+          await client.query(
+            "UPDATE payment_allocations SET payment_status = 'CANCELLED', updated_at = now() WHERE id = $1",
+            [alloc.id]
+          );
+          await client.query(
+            `
+            INSERT INTO payment_ledger_entries (
+              payment_session_id, user_id, event_type, amount_cents,
+              transaction_reference, status, notes, is_simulated
+            )
+            VALUES ($1, $2, 'PAYMENT_CANCELLED', $3, $4, 'CANCELLED', $5, true)
+            `,
+            [
+              input.sessionId,
+              alloc.user_id,
+              Number(alloc.amount_owed_cents),
+              `CAN-${input.sessionId.slice(0, 6).toUpperCase()}`,
+              input.reason || 'Payment session cancelled by host'
+            ]
+          );
+        }
+      }
+
+      await client.query(
+        "UPDATE payment_sessions SET status = 'CANCELLED', updated_at = now() WHERE id = $1",
+        [input.sessionId]
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getPaymentSession(input.sessionId);
+    if (!updated) throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    return updated;
+  }
+
+  public async createPaymentReminder(
+    input: CreatePaymentReminderInput
+  ): Promise<PaymentReminderDto> {
+    const sessRes = await this.pool.query<{ status: PaymentSessionStatus }>(
+      'SELECT status FROM payment_sessions WHERE id = $1 LIMIT 1',
+      [input.sessionId]
+    );
+    const sess = sessRes.rows[0];
+    if (!sess) {
+      throw new AppError('Payment session not found.', 404, 'PAYMENT_SESSION_NOT_FOUND');
+    }
+    if (['PAID', 'CANCELLED', 'EXPIRED'].includes(sess.status)) {
+      throw new AppError(
+        `Reminders cannot be sent while session is ${sess.status}.`,
+        409,
+        'SESSION_NOT_AWAITING_PAYMENT'
+      );
+    }
+
+    const allocRes = await this.pool.query<{
+      amount_owed_cents: string | number;
+      amount_paid_cents: string | number;
+    }>(
+      `
+      SELECT amount_owed_cents, amount_paid_cents
+      FROM payment_allocations
+      WHERE payment_session_id = $1 AND user_id = $2
+      LIMIT 1
+      `,
+      [input.sessionId, input.targetUserId]
+    );
+    const alloc = allocRes.rows[0];
+    if (!alloc) {
+      throw new AppError('Participant allocation not found.', 404, 'ALLOCATION_NOT_FOUND');
+    }
+
+    const outstanding = Math.max(
+      0,
+      Number(alloc.amount_owed_cents) - Number(alloc.amount_paid_cents)
+    );
+    if (outstanding <= 0) {
+      throw new AppError(
+        'Participant has no outstanding balance to remind.',
+        400,
+        'NO_OUTSTANDING_OBLIGATION'
+      );
+    }
+
+    const cooldownRes = await this.pool.query<{ created_at: Date }>(
+      `
+      SELECT created_at
+      FROM payment_reminders
+      WHERE payment_session_id = $1 AND target_user_id = $2
+      ORDER BY created_at DESC
+      LIMIT 1
+      `,
+      [input.sessionId, input.targetUserId]
+    );
+    const last = cooldownRes.rows[0];
+    if (last && Date.now() - last.created_at.getTime() < 60_000) {
+      throw new AppError(
+        'A reminder was already sent to this participant within the last 60 seconds.',
+        429,
+        'REMINDER_COOLDOWN_ACTIVE'
+      );
+    }
+
+    const insRes = await this.pool.query<{
+      id: string;
+      created_at: Date;
+    }>(
+      `
+      INSERT INTO payment_reminders (
+        payment_session_id, target_user_id, sent_by_user_id, outstanding_cents, message, channel
+      )
+      VALUES ($1, $2, $3, $4, $5, 'IN_APP_ONLY')
+      RETURNING id, created_at
+      `,
+      [input.sessionId, input.targetUserId, input.sentByUserId, outstanding, input.message]
+    );
+
+    const namesRes = await this.pool.query<{
+      user_id: string;
+      full_name: string;
+    }>(
+      'SELECT user_id, full_name FROM user_profiles WHERE user_id = ANY($1::uuid[])',
+      [[input.targetUserId, input.sentByUserId]]
+    );
+    const nameMap = new Map(namesRes.rows.map((r) => [r.user_id, r.full_name]));
+
+    return {
+      id: insRes.rows[0].id,
+      paymentSessionId: input.sessionId,
+      targetUserId: input.targetUserId,
+      targetUserName: nameMap.get(input.targetUserId) ?? 'Member',
+      sentByUserId: input.sentByUserId,
+      sentByUserName: nameMap.get(input.sentByUserId) ?? 'Host',
+      outstandingCents: outstanding,
+      message: input.message,
+      channel: 'IN_APP_ONLY',
+      createdAt: toIso(insRes.rows[0].created_at)
+    };
   }
 }
