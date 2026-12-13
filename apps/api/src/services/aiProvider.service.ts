@@ -8,11 +8,16 @@ import type {
 } from '@squadchoice/shared';
 import { env } from '../config/env.js';
 import {
+  evaluateOrderMenuRecommendations,
   evaluateRestaurantShortlist,
   generateDeterministicRecommendations,
   type ScoredRestaurantCandidate
 } from '../engine/scoring.js';
-import type { RestaurantDto } from '@squadchoice/shared';
+import type {
+  MenuCategoryDto,
+  OrderAiRecommendationResultDto,
+  RestaurantDto
+} from '@squadchoice/shared';
 
 const aiItemSchema = z.object({
   id: z.string().min(1),
@@ -438,5 +443,47 @@ export class AiProviderService {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  public async generateOrderRecommendations(params: {
+    restaurants: readonly RestaurantDto[];
+    menuCategories: MenuCategoryDto[];
+    summary: GroupPreferenceSummaryDto;
+    memberUserId: string;
+    maxIndividualBudget: number | null;
+  }): Promise<OrderAiRecommendationResultDto> {
+    const { restaurants, menuCategories, summary, memberUserId, maxIndividualBudget } = params;
+
+    const restaurantOutcome = await this.generateRestaurantShortlist({
+      restaurants,
+      summary,
+      planMaxBudgetPerPerson:
+        maxIndividualBudget ?? summary.hardConstraints.effectiveMaxBudgetPerPerson,
+      maxDistanceKm: 25,
+      partySize: Math.max(1, summary.totalMembers),
+      maxResults: 4
+    });
+
+    const menuPicks = evaluateOrderMenuRecommendations({
+      categories: menuCategories,
+      summary,
+      memberUserId,
+      maxIndividualBudget
+    });
+
+    return {
+      mode: restaurantOutcome.mode,
+      providerLabel: restaurantOutcome.providerLabel,
+      fallbackReason: restaurantOutcome.fallbackReason,
+      restaurantRecommendations: restaurantOutcome.candidates.map((cand) => ({
+        restaurant: cand.restaurant,
+        compatibilityScore: cand.overallCompatibilityScore,
+        fairnessScore: cand.fairnessScore,
+        reasons: cand.reasons,
+        compromises: cand.compromises
+      })),
+      groupSafeMenuItems: menuPicks.groupSafeMenuItems,
+      personalMenuItems: menuPicks.personalMenuItems
+    };
   }
 }

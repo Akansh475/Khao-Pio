@@ -4,6 +4,9 @@ import type {
   DiningCostEstimateDto,
   GroupPreferenceSummaryDto,
   MemberGroupPreferenceDto,
+  MenuCategoryDto,
+  MenuItemDto,
+  OrderMenuRecommendationItemDto,
   RecommendationEcosystem,
   RecommendationItemDto,
   RestaurantDto
@@ -513,4 +516,191 @@ export function evaluateRestaurantShortlist(params: {
     ...item,
     rank: idx + 1
   }));
+}
+
+function menuItemPassesDietaryAndAllergies(params: {
+  item: MenuItemDto;
+  dietaryStyle: DietaryStyle;
+  allergies: string[];
+  strictRestrictions: string[];
+}): { passed: boolean; reasons: string[] } {
+  const { item, dietaryStyle, allergies, strictRestrictions } = params;
+  const reasons: string[] = [];
+
+  if (!item.isAvailable) {
+    return { passed: false, reasons: [] };
+  }
+
+  if (dietaryStyle === 'vegan' && !item.isVegan) {
+    return { passed: false, reasons: [] };
+  }
+  if (dietaryStyle === 'vegetarian' && !item.isVegetarian && !item.isVegan) {
+    return { passed: false, reasons: [] };
+  }
+
+  const labelSet = new Set(item.dietaryLabels.map(normalize));
+  if (dietaryStyle === 'eggetarian' && !item.isVegetarian && !labelSet.has('eggetarian')) {
+    return { passed: false, reasons: [] };
+  }
+  if (
+    dietaryStyle === 'pescatarian' &&
+    !item.isVegetarian &&
+    !labelSet.has('pescatarian') &&
+    !item.allergens.some((a) => /fish|shellfish/i.test(a))
+  ) {
+    return { passed: false, reasons: [] };
+  }
+
+  for (const allergy of allergies) {
+    const hitsAllergen = item.allergens.some((a) => matchesAllergyToken(allergy, a));
+    if (hitsAllergen) {
+      return { passed: false, reasons: [] };
+    }
+  }
+
+  for (const restriction of strictRestrictions) {
+    const norm = normalize(restriction);
+    if (norm === 'vegan' && !item.isVegan) return { passed: false, reasons: [] };
+    if (norm === 'vegetarian' && !item.isVegetarian && !item.isVegan) {
+      return { passed: false, reasons: [] };
+    }
+    const hitsAllergen = item.allergens.some((a) => matchesAllergyToken(restriction, a));
+    if (hitsAllergen && !labelSet.has(norm)) {
+      return { passed: false, reasons: [] };
+    }
+    if (
+      ['halal', 'kosher', 'gluten-free', 'dairy-free', 'egg-free', 'soy-free'].includes(norm) &&
+      !labelSet.has(norm)
+    ) {
+      return { passed: false, reasons: [] };
+    }
+  }
+
+  if (allergies.length > 0) {
+    reasons.push(`Free of group allergens (${allergies.join(', ')}).`);
+  }
+  if (item.isVegan) reasons.push('Verified Vegan-friendly option.');
+  else if (item.isVegetarian) reasons.push('Vegetarian-friendly selection.');
+
+  return { passed: true, reasons };
+}
+
+export function evaluateOrderMenuRecommendations(params: {
+  categories: MenuCategoryDto[];
+  summary: GroupPreferenceSummaryDto;
+  memberUserId: string;
+  maxIndividualBudget: number | null;
+}): {
+  groupSafeMenuItems: OrderMenuRecommendationItemDto[];
+  personalMenuItems: OrderMenuRecommendationItemDto[];
+} {
+  const { categories, summary, memberUserId, maxIndividualBudget } = params;
+  const allItems = categories.flatMap((c) => c.items);
+  const member =
+    summary.memberPreferences.find((m) => m.userId === memberUserId) ?? null;
+
+  const groupBudgetCap =
+    maxIndividualBudget !== null
+      ? Math.min(maxIndividualBudget, summary.hardConstraints.effectiveMaxBudgetPerPerson)
+      : summary.hardConstraints.effectiveMaxBudgetPerPerson;
+
+  const personalBudgetCap =
+    member?.maxIndividualBudget !== null && member?.maxIndividualBudget !== undefined
+      ? maxIndividualBudget !== null
+        ? Math.min(maxIndividualBudget, member.maxIndividualBudget)
+        : member.maxIndividualBudget
+      : maxIndividualBudget;
+
+  const groupSafeMenuItems: OrderMenuRecommendationItemDto[] = [];
+  const personalMenuItems: OrderMenuRecommendationItemDto[] = [];
+
+  for (const item of allItems) {
+    const groupCheck = menuItemPassesDietaryAndAllergies({
+      item,
+      dietaryStyle: summary.hardConstraints.dietaryFloor,
+      allergies: summary.hardConstraints.allergies,
+      strictRestrictions: summary.hardConstraints.strictDietaryRestrictions
+    });
+
+    const memberCheck = menuItemPassesDietaryAndAllergies({
+      item,
+      dietaryStyle: member?.dietaryStyle ?? 'omnivore',
+      allergies: member?.foodAllergies ?? [],
+      strictRestrictions: member?.dietaryRestrictions ?? []
+    });
+
+    const dislikedHits = (member?.dislikedIngredients ?? []).filter((ing) =>
+      `${item.name} ${item.description}`.toLowerCase().includes(normalize(ing))
+    );
+
+    if (groupCheck.passed && item.price <= groupBudgetCap) {
+      const budgetScore = computeBudgetScore(item.price, groupBudgetCap);
+      const compatibilityScore = Math.min(100, Math.round(78 + budgetScore * 0.22));
+      const fairnessScore = Math.min(100, Math.round(80 + budgetScore * 0.2));
+      const reasons = [
+        ...groupCheck.reasons,
+        `Fits within the $${groupBudgetCap.toFixed(2)} effective group cap.`
+      ];
+      groupSafeMenuItems.push({
+        menuItemId: item.id,
+        menuItemName: item.name,
+        categoryName: item.categoryName,
+        price: item.price,
+        compatibilityScore,
+        fairnessScore,
+        isGroupSafe: true,
+        isPersonalMatch: memberCheck.passed,
+        reasons,
+        warnings:
+          dislikedHits.length > 0
+            ? [`Contains member-disliked ingredient(s): ${dislikedHits.join(', ')}.`]
+            : [],
+        dietaryLabels: [...item.dietaryLabels],
+        allergens: [...item.allergens]
+      });
+    }
+
+    if (memberCheck.passed && (personalBudgetCap === null || item.price <= personalBudgetCap)) {
+      let score = 74;
+      const reasons = [...memberCheck.reasons];
+      if (personalBudgetCap !== null) {
+        score += Math.round(computeBudgetScore(item.price, personalBudgetCap) * 0.2);
+        reasons.push(`Within your $${personalBudgetCap.toFixed(2)} individual budget.`);
+      } else {
+        score += 16;
+      }
+      if (dislikedHits.length > 0) {
+        score -= dislikedHits.length * 18;
+      }
+      if (groupCheck.passed) {
+        reasons.push('Also safe for the entire group dietary floor.');
+      }
+
+      personalMenuItems.push({
+        menuItemId: item.id,
+        menuItemName: item.name,
+        categoryName: item.categoryName,
+        price: item.price,
+        compatibilityScore: Math.max(0, Math.min(100, score)),
+        fairnessScore: groupCheck.passed ? 95 : 70,
+        isGroupSafe: groupCheck.passed,
+        isPersonalMatch: true,
+        reasons,
+        warnings:
+          dislikedHits.length > 0
+            ? [`Note: includes ${dislikedHits.join(', ')}.`]
+            : [],
+        dietaryLabels: [...item.dietaryLabels],
+        allergens: [...item.allergens]
+      });
+    }
+  }
+
+  groupSafeMenuItems.sort((a, b) => b.compatibilityScore - a.compatibilityScore || a.price - b.price);
+  personalMenuItems.sort((a, b) => b.compatibilityScore - a.compatibilityScore || a.price - b.price);
+
+  return {
+    groupSafeMenuItems: groupSafeMenuItems.slice(0, 5),
+    personalMenuItems: personalMenuItems.slice(0, 5)
+  };
 }
