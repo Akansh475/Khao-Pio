@@ -1,11 +1,15 @@
 import crypto from 'node:crypto';
 import type {
+  DietaryStyle,
+  DiningCostEstimateDto,
   GroupPreferenceSummaryDto,
   MemberGroupPreferenceDto,
   RecommendationEcosystem,
-  RecommendationItemDto
+  RecommendationItemDto,
+  RestaurantDto
 } from '@squadchoice/shared';
 import { CULINARY_CONCEPT_CATALOG, type CulinaryConcept } from './catalog.js';
+import { calculateDiningCostEstimate } from './costEstimation.js';
 
 function normalize(value: string): string {
   return value.trim().toLowerCase();
@@ -21,64 +25,121 @@ export function matchesAllergyToken(allergy: string, allergenToken: string): boo
   return false;
 }
 
-export function satisfiesHardConstraints(
-  concept: CulinaryConcept,
-  summary: GroupPreferenceSummaryDto
+export interface HardConstraintCandidateProfile {
+  supportedDietaryStyles: DietaryStyle[];
+  supportedRestrictions: string[];
+  coreAllergens: string[];
+  minBudgetPerPerson: number;
+  standardBudgetPerPerson: number;
+}
+
+export interface SoftPreferenceCandidateProfile {
+  cuisine: string;
+  cuisines?: string[];
+  category: string;
+  ambienceTags: string[];
+  keyIngredients: string[];
+}
+
+function checkCandidateHardConstraints(
+  candidate: HardConstraintCandidateProfile,
+  summary: GroupPreferenceSummaryDto,
+  budgetCapOverride?: number
 ): { passed: boolean; excludedAllergens: string[]; estimatedBudget: number } {
   const { hardConstraints } = summary;
+  const effectiveCap =
+    budgetCapOverride !== undefined
+      ? Math.min(budgetCapOverride, hardConstraints.effectiveMaxBudgetPerPerson)
+      : hardConstraints.effectiveMaxBudgetPerPerson;
 
   // 1. Strict dietary style floor (vegan > vegetarian > eggetarian > pescatarian > omnivore)
-  if (!concept.supportedDietaryStyles.includes(hardConstraints.dietaryFloor)) {
-    return { passed: false, excludedAllergens: [], estimatedBudget: concept.standardBudgetPerPerson };
+  if (!candidate.supportedDietaryStyles.includes(hardConstraints.dietaryFloor)) {
+    return {
+      passed: false,
+      excludedAllergens: [],
+      estimatedBudget: candidate.standardBudgetPerPerson
+    };
   }
 
   // 2. Hard allergy exclusion (never compromise on food allergies)
   for (const allergy of hardConstraints.allergies) {
-    const hitsCoreAllergen = concept.coreAllergens.some((core) =>
+    const hitsCoreAllergen = candidate.coreAllergens.some((core) =>
       matchesAllergyToken(allergy, core)
     );
     if (hitsCoreAllergen) {
-      return { passed: false, excludedAllergens: [], estimatedBudget: concept.standardBudgetPerPerson };
+      return {
+        passed: false,
+        excludedAllergens: [],
+        estimatedBudget: candidate.standardBudgetPerPerson
+      };
     }
   }
 
   // 3. Strict dietary restriction verification (Halal, Kosher, Gluten-Free, Dairy-Free, etc.)
-  const supportedSet = new Set(concept.supportedRestrictions.map(normalize));
+  const supportedSet = new Set(candidate.supportedRestrictions.map(normalize));
   for (const restriction of hardConstraints.strictDietaryRestrictions) {
     const norm = normalize(restriction);
 
-    if (norm === 'vegan' && !concept.supportedDietaryStyles.includes('vegan')) {
-      return { passed: false, excludedAllergens: [], estimatedBudget: concept.standardBudgetPerPerson };
+    if (norm === 'vegan' && !candidate.supportedDietaryStyles.includes('vegan')) {
+      return {
+        passed: false,
+        excludedAllergens: [],
+        estimatedBudget: candidate.standardBudgetPerPerson
+      };
     }
-    if (norm === 'vegetarian' && !concept.supportedDietaryStyles.includes('vegetarian')) {
-      return { passed: false, excludedAllergens: [], estimatedBudget: concept.standardBudgetPerPerson };
+    if (norm === 'vegetarian' && !candidate.supportedDietaryStyles.includes('vegetarian')) {
+      return {
+        passed: false,
+        excludedAllergens: [],
+        estimatedBudget: candidate.standardBudgetPerPerson
+      };
     }
 
-    const hitsAllergen = concept.coreAllergens.some((core) =>
+    const hitsAllergen = candidate.coreAllergens.some((core) =>
       matchesAllergyToken(restriction, core)
     );
     if (hitsAllergen && !supportedSet.has(norm)) {
-      return { passed: false, excludedAllergens: [], estimatedBudget: concept.standardBudgetPerPerson };
+      return {
+        passed: false,
+        excludedAllergens: [],
+        estimatedBudget: candidate.standardBudgetPerPerson
+      };
     }
 
     if (
-      ['halal', 'kosher', 'gluten-free', 'dairy-free', 'egg-free', 'soy-free', 'no pork', 'no beef'].includes(norm) &&
+      [
+        'halal',
+        'kosher',
+        'gluten-free',
+        'dairy-free',
+        'egg-free',
+        'soy-free',
+        'no pork',
+        'no beef'
+      ].includes(norm) &&
       !supportedSet.has(norm)
     ) {
-      return { passed: false, excludedAllergens: [], estimatedBudget: concept.standardBudgetPerPerson };
+      return {
+        passed: false,
+        excludedAllergens: [],
+        estimatedBudget: candidate.standardBudgetPerPerson
+      };
     }
   }
 
   // 4. Hard budget ceiling check
-  const effectiveCap = hardConstraints.effectiveMaxBudgetPerPerson;
-  if (concept.minBudgetPerPerson > effectiveCap) {
-    return { passed: false, excludedAllergens: [], estimatedBudget: concept.standardBudgetPerPerson };
+  if (candidate.minBudgetPerPerson > effectiveCap) {
+    return {
+      passed: false,
+      excludedAllergens: [],
+      estimatedBudget: candidate.standardBudgetPerPerson
+    };
   }
 
   const estimatedBudget =
-    concept.standardBudgetPerPerson <= effectiveCap
-      ? concept.standardBudgetPerPerson
-      : Math.max(concept.minBudgetPerPerson, effectiveCap);
+    candidate.standardBudgetPerPerson <= effectiveCap
+      ? candidate.standardBudgetPerPerson
+      : Math.max(candidate.minBudgetPerPerson, effectiveCap);
 
   return {
     passed: true,
@@ -87,15 +148,23 @@ export function satisfiesHardConstraints(
   };
 }
 
+export function satisfiesHardConstraints(
+  concept: CulinaryConcept,
+  summary: GroupPreferenceSummaryDto
+): { passed: boolean; excludedAllergens: string[]; estimatedBudget: number } {
+  return checkCandidateHardConstraints(concept, summary);
+}
+
 function computeMemberSatisfaction(
   member: MemberGroupPreferenceDto,
-  concept: CulinaryConcept,
+  candidate: SoftPreferenceCandidateProfile,
   estimatedBudget: number
 ): { score: number; matchedCuisine: boolean; matchedCategory: boolean; dislikedHits: string[] } {
   let score = 46;
 
+  const candidateCuisines = [candidate.cuisine, ...(candidate.cuisines ?? [])].map(normalize);
   const cuisineSet = new Set(member.preferredCuisines.map(normalize));
-  const matchedCuisine = cuisineSet.has(normalize(concept.cuisine));
+  const matchedCuisine = candidateCuisines.some((c) => cuisineSet.has(c));
   if (cuisineSet.size === 0) {
     score += 14;
   } else if (matchedCuisine) {
@@ -103,7 +172,7 @@ function computeMemberSatisfaction(
   }
 
   const categorySet = new Set(member.preferredFoodCategories.map(normalize));
-  const matchedCategory = categorySet.has(normalize(concept.category));
+  const matchedCategory = categorySet.has(normalize(candidate.category));
   if (categorySet.size === 0) {
     score += 9;
   } else if (matchedCategory) {
@@ -111,7 +180,7 @@ function computeMemberSatisfaction(
   }
 
   const ambienceSet = new Set(member.ambiencePreferences.map(normalize));
-  const matchedAmbience = concept.ambienceTags.some((tag) => ambienceSet.has(normalize(tag)));
+  const matchedAmbience = candidate.ambienceTags.some((tag) => ambienceSet.has(normalize(tag)));
   if (ambienceSet.size === 0) {
     score += 5;
   } else if (matchedAmbience) {
@@ -119,7 +188,7 @@ function computeMemberSatisfaction(
   }
 
   const dislikedHits = member.dislikedIngredients.filter((ing) =>
-    concept.keyIngredients.some((ki) => normalize(ki) === normalize(ing))
+    candidate.keyIngredients.some((ki) => normalize(ki) === normalize(ing))
   );
   score -= dislikedHits.length * 16;
 
@@ -135,7 +204,7 @@ function computeMemberSatisfaction(
   };
 }
 
-function computeJainsFairness(scores: number[]): number {
+export function computeJainsFairness(scores: number[]): number {
   if (scores.length === 0) return 100;
   if (scores.length === 1) return Math.round(scores[0]);
 
@@ -148,13 +217,124 @@ function computeJainsFairness(scores: number[]): number {
   return Math.round(0.6 * (jain * 100) + 0.4 * minScore);
 }
 
-function computeBudgetScore(estimatedBudget: number, effectiveCap: number): number {
+export function computeBudgetScore(estimatedBudget: number, effectiveCap: number): number {
   if (effectiveCap <= 0) return estimatedBudget === 0 ? 100 : 0;
   const ratio = estimatedBudget / effectiveCap;
   if (ratio <= 0.78) return 100;
   if (ratio <= 0.92) return 92;
   if (ratio <= 1.0) return 82;
   return Math.max(0, Math.round(80 - (ratio - 1) * 120));
+}
+
+function buildExplanationsAndScores(params: {
+  candidate: SoftPreferenceCandidateProfile;
+  summary: GroupPreferenceSummaryDto;
+  estimatedBudget: number;
+  standardBudgetPerPerson: number;
+  effectiveCap: number;
+  excludedAllergens: string[];
+}) {
+  const {
+    candidate,
+    summary,
+    estimatedBudget,
+    standardBudgetPerPerson,
+    effectiveCap,
+    excludedAllergens
+  } = params;
+
+  const memberBreakdowns = summary.memberPreferences.map((member) => ({
+    member,
+    ...computeMemberSatisfaction(member, candidate, estimatedBudget)
+  }));
+
+  const memberScores = memberBreakdowns.map((b) => b.score);
+  const preferenceCompatibilityScore =
+    memberScores.length > 0
+      ? Math.round(memberScores.reduce((a, b) => a + b, 0) / memberScores.length)
+      : 75;
+
+  const fairnessScore = computeJainsFairness(memberScores);
+  const budgetCompatibilityScore = computeBudgetScore(estimatedBudget, effectiveCap);
+
+  const hasOmnivoreAndPlantMix =
+    summary.hardConstraints.dietaryFloor === 'vegan' &&
+    summary.memberPreferences.some((m) => m.dietaryStyle === 'omnivore');
+  const dietaryCompatibilityScore = hasOmnivoreAndPlantMix ? 92 : 100;
+
+  const overallCompatibilityScore = Math.round(
+    0.34 * preferenceCompatibilityScore +
+      0.26 * fairnessScore +
+      0.22 * budgetCompatibilityScore +
+      0.18 * dietaryCompatibilityScore
+  );
+
+  const membersSatisfiedCount = memberBreakdowns.filter((b) => b.score >= 58).length;
+
+  const reasons: string[] = [];
+  const cuisineFans = memberBreakdowns
+    .filter((b) => b.matchedCuisine)
+    .map((b) => b.member.fullName.split(' ')[0]);
+  if (cuisineFans.length > 0) {
+    reasons.push(`Matches ${candidate.cuisine} preference for ${cuisineFans.join(', ')}.`);
+  }
+
+  const categoryFans = memberBreakdowns
+    .filter((b) => b.matchedCategory)
+    .map((b) => b.member.fullName.split(' ')[0]);
+  if (categoryFans.length > 0) {
+    reasons.push(`Fits ${candidate.category} interest for ${categoryFans.join(', ')}.`);
+  }
+
+  if (summary.hardConstraints.allergies.length > 0) {
+    reasons.push(
+      `Safely avoids group allergens (${summary.hardConstraints.allergies.join(', ')}).`
+    );
+  }
+
+  if (summary.hardConstraints.strictDietaryRestrictions.length > 0) {
+    reasons.push(
+      `Supports ${summary.hardConstraints.strictDietaryRestrictions.join(', ')} requirements.`
+    );
+  }
+
+  reasons.push(
+    `Estimated $${estimatedBudget}/person stays within the $${effectiveCap} effective cap.`
+  );
+
+  const compromises: string[] = [];
+  const nonMatchingCuisineMembers = memberBreakdowns
+    .filter((b) => b.member.preferredCuisines.length > 0 && !b.matchedCuisine)
+    .map((b) => b.member.fullName.split(' ')[0]);
+  if (nonMatchingCuisineMembers.length > 0) {
+    compromises.push(
+      `${nonMatchingCuisineMembers.join(', ')} did not list ${candidate.cuisine} as a top cuisine, balanced via flexible options.`
+    );
+  }
+
+  const dislikedSummary = memberBreakdowns.flatMap((b) =>
+    b.dislikedHits.map((ing) => `${b.member.fullName.split(' ')[0]} dislikes ${ing}`)
+  );
+  if (dislikedSummary.length > 0) {
+    compromises.push(`Requires omitting or customizing: ${dislikedSummary.join('; ')}.`);
+  }
+
+  if (estimatedBudget === effectiveCap && standardBudgetPerPerson > effectiveCap) {
+    compromises.push('Requires opting for standard/value selections to stay under budget.');
+  }
+
+  return {
+    overallCompatibilityScore,
+    membersSatisfiedCount,
+    totalMembersEvaluated: summary.totalMembers,
+    budgetCompatibilityScore,
+    dietaryCompatibilityScore,
+    preferenceCompatibilityScore,
+    fairnessScore,
+    reasons,
+    compromises,
+    excludedAllergens
+  };
 }
 
 export function generateDeterministicRecommendations(params: {
@@ -182,91 +362,14 @@ export function generateDeterministicRecommendations(params: {
       continue;
     }
 
-    const memberBreakdowns = summary.memberPreferences.map((member) => ({
-      member,
-      ...computeMemberSatisfaction(member, concept, hardCheck.estimatedBudget)
-    }));
-
-    const memberScores = memberBreakdowns.map((b) => b.score);
-    const preferenceCompatibilityScore =
-      memberScores.length > 0
-        ? Math.round(memberScores.reduce((a, b) => a + b, 0) / memberScores.length)
-        : 75;
-
-    const fairnessScore = computeJainsFairness(memberScores);
-    const budgetCompatibilityScore = computeBudgetScore(
-      hardCheck.estimatedBudget,
-      summary.hardConstraints.effectiveMaxBudgetPerPerson
-    );
-
-    const hasOmnivoreAndPlantMix =
-      summary.hardConstraints.dietaryFloor === 'vegan' &&
-      summary.memberPreferences.some((m) => m.dietaryStyle === 'omnivore');
-    const dietaryCompatibilityScore = hasOmnivoreAndPlantMix ? 92 : 100;
-
-    const overallCompatibilityScore = Math.round(
-      0.34 * preferenceCompatibilityScore +
-        0.26 * fairnessScore +
-        0.22 * budgetCompatibilityScore +
-        0.18 * dietaryCompatibilityScore
-    );
-
-    const membersSatisfiedCount = memberBreakdowns.filter((b) => b.score >= 58).length;
-
-    const reasons: string[] = [];
-    const cuisineFans = memberBreakdowns
-      .filter((b) => b.matchedCuisine)
-      .map((b) => b.member.fullName.split(' ')[0]);
-    if (cuisineFans.length > 0) {
-      reasons.push(`Matches ${concept.cuisine} preference for ${cuisineFans.join(', ')}.`);
-    }
-
-    const categoryFans = memberBreakdowns
-      .filter((b) => b.matchedCategory)
-      .map((b) => b.member.fullName.split(' ')[0]);
-    if (categoryFans.length > 0) {
-      reasons.push(`Fits ${concept.category} interest for ${categoryFans.join(', ')}.`);
-    }
-
-    if (summary.hardConstraints.allergies.length > 0) {
-      reasons.push(
-        `Safely avoids group allergens (${summary.hardConstraints.allergies.join(', ')}).`
-      );
-    }
-
-    if (summary.hardConstraints.strictDietaryRestrictions.length > 0) {
-      reasons.push(
-        `Supports ${summary.hardConstraints.strictDietaryRestrictions.join(', ')} requirements.`
-      );
-    }
-
-    reasons.push(
-      `Estimated $${hardCheck.estimatedBudget}/person stays within the $${summary.hardConstraints.effectiveMaxBudgetPerPerson} effective cap.`
-    );
-
-    const compromises: string[] = [];
-    const nonMatchingCuisineMembers = memberBreakdowns
-      .filter((b) => b.member.preferredCuisines.length > 0 && !b.matchedCuisine)
-      .map((b) => b.member.fullName.split(' ')[0]);
-    if (nonMatchingCuisineMembers.length > 0) {
-      compromises.push(
-        `${nonMatchingCuisineMembers.join(', ')} did not list ${concept.cuisine} as a top cuisine, balanced via flexible category options.`
-      );
-    }
-
-    const dislikedSummary = memberBreakdowns.flatMap((b) =>
-      b.dislikedHits.map((ing) => `${b.member.fullName.split(' ')[0]} dislikes ${ing}`)
-    );
-    if (dislikedSummary.length > 0) {
-      compromises.push(`Requires omitting or customizing: ${dislikedSummary.join('; ')}.`);
-    }
-
-    if (
-      hardCheck.estimatedBudget === summary.hardConstraints.effectiveMaxBudgetPerPerson &&
-      concept.standardBudgetPerPerson > summary.hardConstraints.effectiveMaxBudgetPerPerson
-    ) {
-      compromises.push('Requires opting for standard/value selections to stay under budget.');
-    }
+    const scored = buildExplanationsAndScores({
+      candidate: concept,
+      summary,
+      estimatedBudget: hardCheck.estimatedBudget,
+      standardBudgetPerPerson: concept.standardBudgetPerPerson,
+      effectiveCap: summary.hardConstraints.effectiveMaxBudgetPerPerson,
+      excludedAllergens: hardCheck.excludedAllergens
+    });
 
     evaluated.push({
       id: crypto.randomUUID(),
@@ -276,16 +379,7 @@ export function generateDeterministicRecommendations(params: {
       category: concept.category,
       dietaryTags: [...concept.dietaryTags],
       estimatedBudgetPerPerson: hardCheck.estimatedBudget,
-      overallCompatibilityScore,
-      membersSatisfiedCount,
-      totalMembersEvaluated: summary.totalMembers,
-      budgetCompatibilityScore,
-      dietaryCompatibilityScore,
-      preferenceCompatibilityScore,
-      fairnessScore,
-      reasons,
-      compromises,
-      excludedAllergens: hardCheck.excludedAllergens,
+      ...scored,
       hardConstraintsPassed: true
     });
   }
@@ -296,6 +390,123 @@ export function generateDeterministicRecommendations(params: {
       b.fairnessScore - a.fairnessScore ||
       b.membersSatisfiedCount - a.membersSatisfiedCount ||
       a.estimatedBudgetPerPerson - b.estimatedBudgetPerPerson
+  );
+
+  return evaluated.slice(0, maxResults).map((item, idx) => ({
+    ...item,
+    rank: idx + 1
+  }));
+}
+
+export interface ScoredRestaurantCandidate {
+  restaurant: RestaurantDto;
+  costEstimate: DiningCostEstimateDto;
+  rank: number;
+  overallCompatibilityScore: number;
+  fairnessScore: number;
+  budgetCompatibilityScore: number;
+  dietaryCompatibilityScore: number;
+  preferenceCompatibilityScore: number;
+  membersSatisfiedCount: number;
+  totalMembersEvaluated: number;
+  reasons: string[];
+  compromises: string[];
+  excludedAllergens: string[];
+  hardConstraintsPassed: true;
+}
+
+export function evaluateRestaurantShortlist(params: {
+  restaurants: readonly RestaurantDto[];
+  summary: GroupPreferenceSummaryDto;
+  planMaxBudgetPerPerson: number;
+  maxDistanceKm: number;
+  partySize: number;
+  maxResults?: number;
+}): ScoredRestaurantCandidate[] {
+  const {
+    restaurants,
+    summary,
+    planMaxBudgetPerPerson,
+    maxDistanceKm,
+    partySize,
+    maxResults = 6
+  } = params;
+
+  const effectiveCap = Math.min(
+    planMaxBudgetPerPerson,
+    summary.hardConstraints.effectiveMaxBudgetPerPerson
+  );
+
+  const evaluated: ScoredRestaurantCandidate[] = [];
+
+  for (const restaurant of restaurants) {
+    if (restaurant.distanceKm !== null && restaurant.distanceKm > maxDistanceKm) {
+      continue;
+    }
+
+    const hardCheck = checkCandidateHardConstraints(
+      {
+        supportedDietaryStyles: restaurant.dietaryCompatibility.supportedDietaryStyles,
+        supportedRestrictions: restaurant.dietaryCompatibility.supportedRestrictions,
+        coreAllergens: restaurant.dietaryCompatibility.allergenWarnings,
+        minBudgetPerPerson: restaurant.estimatedPricePerPerson,
+        standardBudgetPerPerson: restaurant.estimatedPricePerPerson
+      },
+      summary,
+      effectiveCap
+    );
+
+    if (!hardCheck.passed) {
+      continue;
+    }
+
+    const scored = buildExplanationsAndScores({
+      candidate: {
+        cuisine: restaurant.cuisine,
+        cuisines: restaurant.cuisines,
+        category: restaurant.category,
+        ambienceTags: restaurant.ambienceTags,
+        keyIngredients: restaurant.dietaryCompatibility.keyIngredients
+      },
+      summary,
+      estimatedBudget: hardCheck.estimatedBudget,
+      standardBudgetPerPerson: restaurant.estimatedPricePerPerson,
+      effectiveCap,
+      excludedAllergens: hardCheck.excludedAllergens
+    });
+
+    if (restaurant.distanceKm !== null) {
+      scored.reasons.push(
+        `Located ${restaurant.distanceKm} km away in ${restaurant.locationArea} (within ${maxDistanceKm} km limit).`
+      );
+    }
+
+    if (restaurant.dietaryCompatibility.vegetarianFriendlyVerified) {
+      scored.reasons.push('Verified vegetarian-friendly options available.');
+    }
+
+    if (restaurant.offers.length > 0) {
+      scored.reasons.push(
+        `Includes ${restaurant.offers[0].isDemoOffer ? 'demo ' : ''}offer: ${restaurant.offers[0].title}.`
+      );
+    }
+
+    evaluated.push({
+      restaurant,
+      costEstimate: calculateDiningCostEstimate(restaurant, partySize),
+      rank: 0,
+      ...scored,
+      hardConstraintsPassed: true
+    });
+  }
+
+  evaluated.sort(
+    (a, b) =>
+      b.overallCompatibilityScore - a.overallCompatibilityScore ||
+      b.fairnessScore - a.fairnessScore ||
+      b.membersSatisfiedCount - a.membersSatisfiedCount ||
+      (b.restaurant.rating ?? 0) - (a.restaurant.rating ?? 0) ||
+      (a.restaurant.distanceKm ?? 999) - (b.restaurant.distanceKm ?? 999)
   );
 
   return evaluated.slice(0, maxResults).map((item, idx) => ({

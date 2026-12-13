@@ -7,7 +7,12 @@ import type {
   RecommendationItemDto
 } from '@squadchoice/shared';
 import { env } from '../config/env.js';
-import { generateDeterministicRecommendations } from '../engine/scoring.js';
+import {
+  evaluateRestaurantShortlist,
+  generateDeterministicRecommendations,
+  type ScoredRestaurantCandidate
+} from '../engine/scoring.js';
+import type { RestaurantDto } from '@squadchoice/shared';
 
 const aiItemSchema = z.object({
   id: z.string().min(1),
@@ -234,6 +239,201 @@ export class AiProviderService {
           ? `AI provider timed out after ${this.config.timeoutMs}ms; fell back to deterministic scoring engine.`
           : 'AI provider request failed; fell back to deterministic scoring engine.',
         results: baseline
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  public async generateRestaurantShortlist(params: {
+    restaurants: readonly RestaurantDto[];
+    summary: GroupPreferenceSummaryDto;
+    planMaxBudgetPerPerson: number;
+    maxDistanceKm: number;
+    partySize: number;
+    maxResults?: number;
+  }): Promise<{
+    mode: RecommendationGenerationMode;
+    providerLabel: string;
+    fallbackReason: string | null;
+    candidates: ScoredRestaurantCandidate[];
+  }> {
+    const {
+      restaurants,
+      summary,
+      planMaxBudgetPerPerson,
+      maxDistanceKm,
+      partySize,
+      maxResults = 6
+    } = params;
+
+    const baseline = evaluateRestaurantShortlist({
+      restaurants,
+      summary,
+      planMaxBudgetPerPerson,
+      maxDistanceKm,
+      partySize,
+      maxResults
+    });
+
+    if (baseline.length === 0) {
+      return {
+        mode: 'deterministic-fallback',
+        providerLabel: 'deterministic-engine',
+        fallbackReason: this.config.apiKey
+          ? 'No discovered restaurants passed all group hard constraints and dining plan filters.'
+          : 'AI_API_KEY is not configured; evaluated restaurants via deterministic hard-constraint engine.',
+        candidates: []
+      };
+    }
+
+    if (!this.config.apiKey) {
+      return {
+        mode: 'deterministic-fallback',
+        providerLabel: 'deterministic-engine',
+        fallbackReason:
+          'AI_API_KEY is not configured; shortlisted using the deterministic SquadAI fairness scoring engine.',
+        candidates: baseline
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.config.apiKey}`
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: this.config.model,
+          temperature: 0.2,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are SquadAI for SquadDine. Rank and explain ONLY the provided hard-constraint-verified restaurant candidates. Never invent restaurants, ratings, or override allergies, dietary restrictions, or budget limits. Respond strictly with JSON: {"recommendations":[{"id":"...","overallCompatibilityScore":0-100,"fairnessScore":0-100,"reasons":["..."],"compromises":["..."]}]}.'
+            },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                hardConstraints: summary.hardConstraints,
+                planMaxBudgetPerPerson,
+                maxDistanceKm,
+                softPreferences: summary.softPreferences,
+                conflicts: summary.conflicts,
+                safeRestaurants: baseline.map((item) => ({
+                  id: item.restaurant.id,
+                  name: item.restaurant.name,
+                  cuisine: item.restaurant.cuisine,
+                  estimatedPricePerPerson: item.restaurant.estimatedPricePerPerson,
+                  distanceKm: item.restaurant.distanceKm,
+                  rating: item.restaurant.rating,
+                  baselineCompatibilityScore: item.overallCompatibilityScore,
+                  baselineFairnessScore: item.fairnessScore,
+                  membersSatisfiedCount: item.membersSatisfiedCount,
+                  totalMembersEvaluated: item.totalMembersEvaluated
+                }))
+              })
+            }
+          ]
+        })
+      });
+
+      if (!response.ok) {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason: `AI provider returned HTTP ${response.status}; fell back to deterministic SquadDine shortlist engine.`,
+          candidates: baseline
+        };
+      }
+
+      const rawJson = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = rawJson?.choices?.[0]?.message?.content;
+      if (!content || typeof content !== 'string') {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason:
+            'AI provider returned an empty payload; fell back to deterministic SquadDine shortlist engine.',
+          candidates: baseline
+        };
+      }
+
+      const parsedContent = JSON.parse(content) as unknown;
+      const validated = aiPayloadSchema.safeParse(parsedContent);
+      if (!validated.success) {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason:
+            'AI provider response failed schema validation; fell back to deterministic SquadDine shortlist engine.',
+          candidates: baseline
+        };
+      }
+
+      const byRestaurantId = new Map(baseline.map((item) => [item.restaurant.id, item]));
+      const merged: ScoredRestaurantCandidate[] = [];
+      const used = new Set<string>();
+
+      for (const aiItem of validated.data.recommendations) {
+        const base = byRestaurantId.get(aiItem.id);
+        if (!base || used.has(aiItem.id)) continue;
+        used.add(aiItem.id);
+        merged.push({
+          ...base,
+          overallCompatibilityScore: Math.round(aiItem.overallCompatibilityScore),
+          fairnessScore:
+            aiItem.fairnessScore !== undefined
+              ? Math.round(aiItem.fairnessScore)
+              : base.fairnessScore,
+          reasons: aiItem.reasons,
+          compromises: aiItem.compromises
+        });
+      }
+
+      if (merged.length === 0) {
+        return {
+          mode: 'deterministic-fallback',
+          providerLabel: 'deterministic-engine',
+          fallbackReason:
+            'AI provider did not reference valid hard-constraint-safe restaurants; fell back to deterministic shortlist.',
+          candidates: baseline
+        };
+      }
+
+      for (const base of baseline) {
+        if (merged.length >= maxResults) break;
+        if (!used.has(base.restaurant.id)) {
+          merged.push(base);
+        }
+      }
+
+      return {
+        mode: 'ai',
+        providerLabel: `${this.config.provider}:${this.config.model}`,
+        fallbackReason: null,
+        candidates: merged.slice(0, maxResults).map((item, idx) => ({
+          ...item,
+          rank: idx + 1
+        }))
+      };
+    } catch (error) {
+      const isAbort = error instanceof Error && error.name === 'AbortError';
+      return {
+        mode: 'deterministic-fallback',
+        providerLabel: 'deterministic-engine',
+        fallbackReason: isAbort
+          ? `AI provider timed out after ${this.config.timeoutMs}ms; fell back to deterministic SquadDine shortlist.`
+          : 'AI provider request failed; fell back to deterministic SquadDine shortlist.',
+        candidates: baseline
       };
     } finally {
       clearTimeout(timer);
