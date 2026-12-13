@@ -5,6 +5,7 @@ import {
   Calculator,
   CheckCircle2,
   Clock,
+  CreditCard,
   Lock,
   Play,
   ShoppingBag,
@@ -157,6 +158,9 @@ export function GroupOrderDetailPage() {
                     {order.restaurant.isDemoData ? 'Demo Venue' : 'Live Venue'}
                   </Badge>
                   <Badge tone="cobalt">{order.fulfillmentType}</Badge>
+                  {order.diningPlanId ? (
+                    <Badge tone="sage">From SquadDine Plan</Badge>
+                  ) : null}
                 </div>
                 <h1 id="order-detail-heading" style={{ fontSize: 'var(--text-h2)', marginBlockStart: 'var(--space-3)' }}>
                   {order.title}
@@ -254,6 +258,27 @@ export function GroupOrderDetailPage() {
                   >
                     <CheckCircle2 size={15} aria-hidden="true" />
                     Mark Completed
+                  </Button>
+                ) : null}
+
+                {order.status === 'PLACED' || order.status === 'COMPLETED' ? (
+                  <Button
+                    to={`/pay/orders/${order.id}`}
+                    variant={isHost && order.status === 'PLACED' ? 'secondary' : 'primary'}
+                    size="sm"
+                  >
+                    <CreditCard size={15} aria-hidden="true" />
+                    Proceed to SquadPay
+                  </Button>
+                ) : null}
+
+                {order.diningPlanId ? (
+                  <Button
+                    to={`/groups/${order.groupId}/dine/${order.diningPlanId}`}
+                    variant="ghost"
+                    size="sm"
+                  >
+                    View SquadDine Plan
                   </Button>
                 ) : null}
 

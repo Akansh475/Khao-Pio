@@ -7,13 +7,14 @@ import {
   Compass,
   Lock,
   MapPin,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Trophy,
   Users,
   Vote
 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   CUISINE_OPTIONS,
   type DiningPlanDto,
@@ -35,6 +36,7 @@ import './SquadDinePages.css';
 
 export function DiningPlanDetailPage() {
   const { groupId, planId } = useParams<{ groupId: string; planId: string }>();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { notify } = useToast();
   const cuisineSelectId = useId();
@@ -209,6 +211,30 @@ export function DiningPlanDetailPage() {
       notify('Venue contact details copied.', 'success');
     } catch {
       notify(text, 'info');
+    }
+  };
+
+  const handleCreateOrderFromPlan = async () => {
+    if (!groupId || !planId) return;
+    setBusyAction('create-order');
+    try {
+      const res = await apiClient.dine.createOrderFromPlan(groupId, planId);
+      notify(
+        res.created
+          ? 'Group order started from this dining plan!'
+          : 'Opening existing linked SquadOrder.',
+        'success'
+      );
+      navigate(`/order/${res.order.id}`);
+    } catch (err) {
+      notify(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to start a SquadOrder from this plan.',
+        'error'
+      );
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -849,6 +875,29 @@ export function DiningPlanDetailPage() {
                 </p>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                  {plan.linkedOrderId ? (
+                    <Button
+                      to={`/order/${plan.linkedOrderId}`}
+                      variant="primary"
+                      size="sm"
+                    >
+                      <ShoppingBag size={15} aria-hidden="true" />
+                      Open Linked SquadOrder
+                    </Button>
+                  ) : isHost ? (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={busyAction === 'create-order'}
+                      onClick={() => void handleCreateOrderFromPlan()}
+                    >
+                      <ShoppingBag size={15} aria-hidden="true" />
+                      {busyAction === 'create-order'
+                        ? 'Starting SquadOrder…'
+                        : 'Start SquadOrder from Plan'}
+                    </Button>
+                  ) : null}
                   <Button
                     to={`/dine/restaurants/${encodeURIComponent(plan.selectedItem.restaurant.id)}`}
                     variant="secondary"

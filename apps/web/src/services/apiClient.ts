@@ -7,6 +7,7 @@ import type {
   CreateGroupOrderPayload,
   CreateGroupPayload,
   CreateInvitationPayload,
+  CreateOrderFromDiningPlanPayload,
   CreatePaymentRefundPayload,
   CreatePaymentReminderPayload,
   CreatePaymentSessionPayload,
@@ -455,6 +456,16 @@ export const apiClient = {
     ): Promise<{ plan: DiningPlanDto }> {
       return fetchJson<{ plan: DiningPlanDto }>(
         `/groups/${groupId}/dine/plans/${planId}/handoff`,
+        { method: 'POST', body: payload }
+      );
+    },
+    createOrderFromPlan(
+      groupId: string,
+      planId: string,
+      payload: CreateOrderFromDiningPlanPayload = {}
+    ): Promise<{ order: GroupOrderDto; created: boolean }> {
+      return fetchJson<{ order: GroupOrderDto; created: boolean }>(
+        `/groups/${groupId}/dine/plans/${planId}/create-order`,
         { method: 'POST', body: payload }
       );
     }

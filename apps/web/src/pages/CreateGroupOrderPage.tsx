@@ -21,6 +21,7 @@ export function CreateGroupOrderPage() {
   const { groupId: routeGroupId } = useParams<{ groupId?: string }>();
   const [searchParams] = useSearchParams();
   const initialRestaurantId = searchParams.get('restaurantId') ?? '';
+  const diningPlanId = searchParams.get('diningPlanId') ?? '';
   const navigate = useNavigate();
   const { notify } = useToast();
 
@@ -154,7 +155,8 @@ export function CreateGroupOrderPage() {
         maxIndividualBudget:
           maxIndividualBudget.trim() !== '' ? Number(maxIndividualBudget) : null,
         instructions: instructions.trim(),
-        openImmediately
+        openImmediately,
+        diningPlanId: diningPlanId || null
       });
       notify('Group order created!', 'success');
       navigate(`/order/${res.order.id}`);
@@ -188,7 +190,10 @@ export function CreateGroupOrderPage() {
             <ArrowLeft size={16} aria-hidden="true" />
             Back to SquadOrder
           </Button>
-          <Badge tone="amber">SquadOrder • New Group Order</Badge>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Badge tone="amber">SquadOrder • New Group Order</Badge>
+            {diningPlanId ? <Badge tone="sage">Linked to SquadDine Plan</Badge> : null}
+          </div>
         </div>
 
         <Card elevated style={{ gap: 'var(--space-5)' }}>

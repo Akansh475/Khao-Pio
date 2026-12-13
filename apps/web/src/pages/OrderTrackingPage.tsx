@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Clock, FastForward, Truck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, CreditCard, FastForward, Truck } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import type { GroupDetailDto, GroupOrderDto } from '@squadchoice/shared';
 import { OrderStatusBadge } from '../components/order/OrderStatusBadge';
@@ -137,12 +137,20 @@ export function OrderTrackingPage() {
                 </p>
               </div>
 
-              {isHost && order.status === 'PLACED' ? (
-                <Button type="button" variant="primary" disabled={busy} onClick={() => void handleAdvanceDemo()}>
-                  <FastForward size={15} aria-hidden="true" />
-                  {busy ? 'Updating…' : 'Advance Demo Tracking'}
-                </Button>
-              ) : null}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                {order.status === 'PLACED' || order.status === 'COMPLETED' ? (
+                  <Button to={`/pay/orders/${order.id}`} variant="secondary" size="sm">
+                    <CreditCard size={15} aria-hidden="true" />
+                    Proceed to SquadPay
+                  </Button>
+                ) : null}
+                {isHost && order.status === 'PLACED' ? (
+                  <Button type="button" variant="primary" disabled={busy} onClick={() => void handleAdvanceDemo()}>
+                    <FastForward size={15} aria-hidden="true" />
+                    {busy ? 'Updating…' : 'Advance Demo Tracking'}
+                  </Button>
+                ) : null}
+              </div>
             </div>
 
             <AlertBanner tone="warning" title="Demonstration Tracking Only">
