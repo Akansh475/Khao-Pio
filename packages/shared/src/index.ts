@@ -813,4 +813,262 @@ export const PRICE_TIER_OPTIONS: ReadonlyArray<{
   { value: '$$$$', label: '$$$$ ($46+)', hint: 'Fine dining & tasting menus' }
 ] as const;
 
+// ==========================================
+// Part 5: SquadOrder Group Food Ordering & Tracking
+// ==========================================
+
+export type GroupOrderStatus =
+  | 'DRAFT'
+  | 'OPEN'
+  | 'LOCKED'
+  | 'PLACED'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
+export type OrderFulfillmentType = 'DELIVERY' | 'PICKUP';
+
+export type DeliveryTrackingStage =
+  | 'ORDER_CONFIRMED'
+  | 'PREPARING'
+  | 'PACKED'
+  | 'DISPATCHED'
+  | 'OUT_FOR_DELIVERY'
+  | 'READY_FOR_PICKUP'
+  | 'DELIVERED'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
+export interface MenuItemCustomizationDto {
+  id: string;
+  menuItemId: string;
+  groupName: string;
+  optionName: string;
+  priceDelta: number;
+  isRequired: boolean;
+  maxSelections: number;
+  isAvailable: boolean;
+}
+
+export interface MenuItemDto {
+  id: string;
+  restaurantId: string;
+  categoryId: string;
+  categoryName: string;
+  name: string;
+  description: string;
+  price: number;
+  imageUrl: string | null;
+  isVegetarian: boolean;
+  isVegan: boolean;
+  dietaryLabels: string[];
+  allergens: string[];
+  isAvailable: boolean;
+  isDemoData: boolean;
+  sortOrder: number;
+  customizations: MenuItemCustomizationDto[];
+}
+
+export interface MenuCategoryDto {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description: string;
+  sortOrder: number;
+  items: MenuItemDto[];
+}
+
+export interface RestaurantMenuDto {
+  restaurant: RestaurantDto;
+  categories: MenuCategoryDto[];
+  provider: RestaurantProviderMetaDto;
+  isDemoData: boolean;
+  totalItems: number;
+}
+
+export interface MenuSearchParams {
+  query?: string;
+  categoryId?: string;
+  vegetarianOnly?: boolean;
+  veganOnly?: boolean;
+  maxPrice?: number;
+  availableOnly?: boolean;
+}
+
+export interface CartItemCustomizationSelectionDto {
+  id: string;
+  customizationId: string;
+  groupName: string;
+  optionName: string;
+  priceDelta: number;
+}
+
+export interface OrderCartItemDto {
+  id: string;
+  orderId: string;
+  participantId: string;
+  userId: string;
+  userName: string;
+  menuItemId: string;
+  itemName: string;
+  unitPrice: number;
+  customizationTotal: number;
+  lineTotal: number;
+  quantity: number;
+  specialInstructions: string;
+  customizations: CartItemCustomizationSelectionDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderParticipantSummaryDto {
+  id: string;
+  orderId: string;
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  role: GroupRole;
+  joinedAt: string;
+  budgetLimit: number | null;
+  isReady: boolean;
+  notes: string;
+  items: OrderCartItemDto[];
+  individualSubtotal: number;
+  budgetUtilizationPercent: number | null;
+  isOverBudget: boolean;
+}
+
+export interface OrderCostBreakdownDto {
+  orderId: string;
+  currency: 'USD';
+  itemSubtotal: number;
+  estimatedTax: number;
+  estimatedDeliveryFee: number;
+  packagingFee: number;
+  discountAmount: number;
+  finalEstimatedTotal: number;
+  participantCount: number;
+  isEstimate: true;
+  isDemoEstimate: boolean;
+  assumptions: string[];
+  updatedAt: string;
+}
+
+export interface OrderStatusHistoryDto {
+  id: string;
+  orderId: string;
+  fromStatus: GroupOrderStatus | null;
+  toStatus: GroupOrderStatus;
+  changedByUserId: string;
+  changedByName: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface DeliveryTrackingEventDto {
+  id: string;
+  orderId: string;
+  stage: DeliveryTrackingStage;
+  title: string;
+  description: string;
+  isDemoTracking: boolean;
+  providerTrackingRef: string | null;
+  occurredAt: string;
+}
+
+export interface GroupOrderDto {
+  id: string;
+  groupId: string;
+  groupName: string;
+  createdByUserId: string;
+  restaurantId: string;
+  restaurant: RestaurantDto;
+  title: string;
+  orderDeadline: string;
+  isDeadlinePassed: boolean;
+  fulfillmentType: OrderFulfillmentType;
+  deliveryAddress: string;
+  maxIndividualBudget: number | null;
+  instructions: string;
+  status: GroupOrderStatus;
+  lockedAt: string | null;
+  placedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  participants: OrderParticipantSummaryDto[];
+  costBreakdown: OrderCostBreakdownDto;
+  statusHistory: OrderStatusHistoryDto[];
+  trackingEvents: DeliveryTrackingEventDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderMenuRecommendationItemDto {
+  menuItemId: string;
+  menuItemName: string;
+  categoryName: string;
+  price: number;
+  compatibilityScore: number;
+  fairnessScore: number;
+  isGroupSafe: boolean;
+  isPersonalMatch: boolean;
+  reasons: string[];
+  warnings: string[];
+  dietaryLabels: string[];
+  allergens: string[];
+}
+
+export interface OrderAiRecommendationResultDto {
+  mode: RecommendationGenerationMode;
+  providerLabel: string;
+  fallbackReason: string | null;
+  restaurantRecommendations: Array<{
+    restaurant: RestaurantDto;
+    compatibilityScore: number;
+    fairnessScore: number;
+    reasons: string[];
+    compromises: string[];
+  }>;
+  groupSafeMenuItems: OrderMenuRecommendationItemDto[];
+  personalMenuItems: OrderMenuRecommendationItemDto[];
+}
+
+export interface CreateGroupOrderPayload {
+  groupId: string;
+  restaurantId: string;
+  title: string;
+  orderDeadline: string;
+  fulfillmentType?: OrderFulfillmentType;
+  deliveryAddress?: string;
+  maxIndividualBudget?: number | null;
+  instructions?: string;
+  openImmediately?: boolean;
+}
+
+export interface UpdateGroupOrderPayload {
+  title?: string;
+  orderDeadline?: string;
+  fulfillmentType?: OrderFulfillmentType;
+  deliveryAddress?: string;
+  maxIndividualBudget?: number | null;
+  instructions?: string;
+}
+
+export interface AddOrderCartItemPayload {
+  menuItemId: string;
+  quantity: number;
+  customizationIds?: string[];
+  specialInstructions?: string;
+}
+
+export interface UpdateOrderCartItemPayload {
+  quantity?: number;
+  customizationIds?: string[];
+  specialInstructions?: string;
+}
+
+export interface UpdateOrderStatusPayload {
+  reason?: string;
+}
+
+
 
