@@ -545,8 +545,8 @@ function menuItemPassesDietaryAndAllergies(params: {
   if (
     dietaryStyle === 'pescatarian' &&
     !item.isVegetarian &&
-    !labelSet.has('pescatarian') &&
-    !item.allergens.some((a) => /fish|shellfish/i.test(a))
+    !item.isVegan &&
+    !labelSet.has('pescatarian')
   ) {
     return { passed: false, reasons: [] };
   }
@@ -569,7 +569,9 @@ function menuItemPassesDietaryAndAllergies(params: {
       return { passed: false, reasons: [] };
     }
     if (
-      ['halal', 'kosher', 'gluten-free', 'dairy-free', 'egg-free', 'soy-free'].includes(norm) &&
+      ['halal', 'kosher', 'gluten-free', 'dairy-free', 'egg-free', 'soy-free', 'no pork', 'no beef'].includes(norm) &&
+      !item.isVegetarian &&
+      !item.isVegan &&
       !labelSet.has(norm)
     ) {
       return { passed: false, reasons: [] };
@@ -583,6 +585,73 @@ function menuItemPassesDietaryAndAllergies(params: {
   else if (item.isVegetarian) reasons.push('Vegetarian-friendly selection.');
 
   return { passed: true, reasons };
+}
+
+/**
+ * Validates whether a specific menu item violates an individual member's declared
+ * allergies or strict dietary style/restrictions before cart addition or checkout.
+ */
+export function findMenuItemConstraintViolations(params: {
+  item: MenuItemDto;
+  dietaryStyle: DietaryStyle;
+  allergies: string[];
+  strictRestrictions: string[];
+}): string[] {
+  const { item, dietaryStyle, allergies, strictRestrictions } = params;
+  const violations: string[] = [];
+  const labelSet = new Set(item.dietaryLabels.map(normalize));
+
+  if (dietaryStyle === 'vegan' && !item.isVegan) {
+    violations.push('Requires Vegan diet.');
+  } else if (dietaryStyle === 'vegetarian' && !item.isVegetarian && !item.isVegan) {
+    violations.push('Requires Vegetarian diet.');
+  } else if (
+    dietaryStyle === 'eggetarian' &&
+    !item.isVegetarian &&
+    !item.isVegan &&
+    !labelSet.has('eggetarian')
+  ) {
+    violations.push('Requires Eggetarian-compatible dish.');
+  } else if (
+    dietaryStyle === 'pescatarian' &&
+    !item.isVegetarian &&
+    !item.isVegan &&
+    !labelSet.has('pescatarian')
+  ) {
+    violations.push('Requires Pescatarian-compatible dish.');
+  }
+
+  for (const allergy of allergies) {
+    const matched = item.allergens.filter((a) => matchesAllergyToken(allergy, a));
+    if (matched.length > 0) {
+      violations.push(
+        `Contains declared allergen "${allergy}" (${matched.join(', ')}).`
+      );
+    }
+  }
+
+  for (const restriction of strictRestrictions) {
+    const norm = normalize(restriction);
+    if (norm === 'vegan' && !item.isVegan) {
+      violations.push('Violates Vegan dietary restriction.');
+    } else if (norm === 'vegetarian' && !item.isVegetarian && !item.isVegan) {
+      violations.push('Violates Vegetarian dietary restriction.');
+    } else if (
+      item.allergens.some((a) => matchesAllergyToken(restriction, a)) &&
+      !labelSet.has(norm)
+    ) {
+      violations.push(`Contains restricted allergen/ingredient "${restriction}".`);
+    } else if (
+      ['no pork', 'no beef'].includes(norm) &&
+      !item.isVegetarian &&
+      !item.isVegan &&
+      !labelSet.has(norm)
+    ) {
+      violations.push(`Item is not verified "${restriction}".`);
+    }
+  }
+
+  return Array.from(new Set(violations));
 }
 
 export function evaluateOrderMenuRecommendations(params: {

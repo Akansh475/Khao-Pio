@@ -196,6 +196,7 @@ export interface CreateGroupOrderInput {
   groupId: string;
   createdByUserId: string;
   restaurantId: string;
+  diningPlanId?: string | null;
   restaurant: RestaurantDto;
   title: string;
   orderDeadline: string;

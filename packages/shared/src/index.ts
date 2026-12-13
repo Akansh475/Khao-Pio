@@ -253,12 +253,12 @@ export interface LoginPayload {
 }
 
 export interface UpdateProfilePayload {
-  fullName: string;
+  fullName?: string;
   avatarUrl?: string | null;
   foodBudget?: number | null;
-  dietaryPreferences: string[];
-  favouriteCuisines: string[];
-  foodRestrictions: string[];
+  dietaryPreferences?: string[];
+  favouriteCuisines?: string[];
+  foodRestrictions?: string[];
 }
 
 export interface CreateGroupPayload {
@@ -362,15 +362,15 @@ export interface MemberGroupPreferenceDto {
 }
 
 export interface UpdateMemberPreferencePayload {
-  preferredCuisines: string[];
-  dietaryStyle: DietaryStyle;
-  dietaryRestrictions: string[];
-  foodAllergies: string[];
-  maxIndividualBudget: number | null;
-  preferredFoodCategories: string[];
-  dislikedIngredients: string[];
-  ambiencePreferences: string[];
-  additionalNotes: string;
+  preferredCuisines?: string[];
+  dietaryStyle?: DietaryStyle;
+  dietaryRestrictions?: string[];
+  foodAllergies?: string[];
+  maxIndividualBudget?: number | null;
+  preferredFoodCategories?: string[];
+  dislikedIngredients?: string[];
+  ambiencePreferences?: string[];
+  additionalNotes?: string;
 }
 
 export interface RankedPreferenceItem {
@@ -731,6 +731,7 @@ export interface DiningPlanDto {
   tiedShortlistItemIds: string[];
   selectedShortlistItemId: string | null;
   selectedItem: DiningShortlistItemDto | null;
+  linkedOrderId?: string | null;
   handoffStatus: DiningHandoffStatus;
   handoffExternalUrl: string | null;
   handoffOpenedAt: string | null;
@@ -979,6 +980,7 @@ export interface GroupOrderDto {
   id: string;
   groupId: string;
   groupName: string;
+  diningPlanId?: string | null;
   createdByUserId: string;
   restaurantId: string;
   restaurant: RestaurantDto;
@@ -1035,6 +1037,7 @@ export interface OrderAiRecommendationResultDto {
 export interface CreateGroupOrderPayload {
   groupId: string;
   restaurantId: string;
+  diningPlanId?: string | null;
   title: string;
   orderDeadline: string;
   fulfillmentType?: OrderFulfillmentType;

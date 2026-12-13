@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { nullableBudgetSchema, stringArraySchema } from './common.validators.js';
+import {
+  optionalNullableBudgetSchema,
+  stringArraySchema
+} from './common.validators.js';
 
 export const dietaryStyleSchema = z.enum([
   'omnivore',
@@ -12,19 +15,19 @@ export const dietaryStyleSchema = z.enum([
 export const ecosystemSchema = z.enum(['shared', 'squad-dine', 'squad-order']);
 
 export const updateMemberPreferenceSchema = z.object({
-  preferredCuisines: stringArraySchema.default([]),
-  dietaryStyle: dietaryStyleSchema.default('omnivore'),
-  dietaryRestrictions: stringArraySchema.default([]),
-  foodAllergies: stringArraySchema.default([]),
-  maxIndividualBudget: nullableBudgetSchema,
-  preferredFoodCategories: stringArraySchema.default([]),
-  dislikedIngredients: stringArraySchema.default([]),
-  ambiencePreferences: stringArraySchema.default([]),
+  preferredCuisines: stringArraySchema.optional(),
+  dietaryStyle: dietaryStyleSchema.optional(),
+  dietaryRestrictions: stringArraySchema.optional(),
+  foodAllergies: stringArraySchema.optional(),
+  maxIndividualBudget: optionalNullableBudgetSchema,
+  preferredFoodCategories: stringArraySchema.optional(),
+  dislikedIngredients: stringArraySchema.optional(),
+  ambiencePreferences: stringArraySchema.optional(),
   additionalNotes: z
     .string()
     .trim()
     .max(400, 'Additional preferences must be at most 400 characters.')
-    .default('')
+    .optional()
 });
 
 export const generateRecommendationsSchema = z.object({

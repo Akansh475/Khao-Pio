@@ -127,7 +127,9 @@ export class SquadPayService {
       snapshot: orderSnapshot,
       hostUserId,
       strategy,
-      allocationVersion: 1
+      allocationVersion: 1,
+      includeZeroItemParticipantsInEqualSplit:
+        input.includeZeroItemParticipantsInEqualSplit ?? true
     });
 
     if (!computed.isReconciled || computed.allocatedTotalCents !== orderSnapshot.totalCents) {
@@ -204,7 +206,9 @@ export class SquadPayService {
       snapshot: session.orderSnapshot,
       hostUserId,
       strategy: input.splitStrategy,
-      allocationVersion: nextVersion
+      allocationVersion: nextVersion,
+      includeZeroItemParticipantsInEqualSplit:
+        input.includeZeroItemParticipantsInEqualSplit ?? true
     });
 
     if (!computed.isReconciled || computed.allocatedTotalCents !== session.totalAmountCents) {

@@ -8,6 +8,7 @@ const isoDatetimeSchema = z
 export const createGroupOrderSchema = z.object({
   groupId: z.string().uuid('Select a valid group.'),
   restaurantId: z.string().trim().min(1, 'Select a restaurant.'),
+  diningPlanId: z.string().uuid('Provide a valid dining plan ID.').nullable().optional(),
   title: z.string().trim().min(2, 'Order title must be at least 2 characters.').max(120),
   orderDeadline: isoDatetimeSchema,
   fulfillmentType: z.enum(['DELIVERY', 'PICKUP']).default('DELIVERY'),

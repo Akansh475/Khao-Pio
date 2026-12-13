@@ -13,6 +13,9 @@ import type {
 } from '@squadchoice/shared';
 import type { DataStore } from '../repositories/index.js';
 import { AppError } from '../utils/apiResponse.js';
+import { resolveParticipantEffectiveBudgetUsd } from '../engine/orderCost.js';
+import { toCents } from '../engine/paymentAllocation.js';
+import { findMenuItemConstraintViolations } from '../engine/scoring.js';
 import { AiProviderService } from './aiProvider.service.js';
 import { OrderMenuService } from './orderMenu.service.js';
 import { RestaurantDiscoveryService } from './restaurantDiscovery.service.js';
@@ -134,7 +137,6 @@ export class SquadOrderService {
     menuItem: MenuItemDto,
     requestedIds: string[]
   ): MenuItemCustomizationDto[] {
-    if (requestedIds.length === 0) return [];
     const byId = new Map(menuItem.customizations.map((c) => [c.id, c]));
     const selected: MenuItemCustomizationDto[] = [];
     const countsByGroup = new Map<string, number>();
@@ -160,7 +162,119 @@ export class SquadOrderService {
       selected.push(cust);
     }
 
+    const requiredGroups = new Set(
+      menuItem.customizations
+        .filter((cust) => cust.isRequired && cust.isAvailable)
+        .map((cust) => cust.groupName)
+    );
+    for (const groupName of requiredGroups) {
+      if ((countsByGroup.get(groupName) ?? 0) === 0) {
+        throw new AppError(
+          `Required customization group "${groupName}" must have at least one selection.`,
+          400,
+          'REQUIRED_CUSTOMIZATION_MISSING'
+        );
+      }
+    }
+
     return selected;
+  }
+
+  private async assertMemberCartItemSafety(
+    groupId: string,
+    targetUserId: string,
+    menuItem: MenuItemDto
+  ): Promise<void> {
+    const store = this.getStore();
+    const ctx = await store.getGroupPreferencesContext(groupId);
+    const member = ctx?.members.find((m) => m.userId === targetUserId);
+
+    let dietaryStyle = member?.dietaryStyle ?? 'omnivore';
+    let allergies = member?.foodAllergies ?? [];
+    let strictRestrictions = member?.dietaryRestrictions ?? [];
+
+    if (!member) {
+      const user = await store.findUserById(targetUserId);
+      if (user) {
+        strictRestrictions = user.profile.foodRestrictions ?? [];
+      }
+    }
+
+    const violations = findMenuItemConstraintViolations({
+      item: menuItem,
+      dietaryStyle,
+      allergies,
+      strictRestrictions
+    });
+
+    if (violations.length > 0) {
+      throw new AppError(
+        `Menu item "${menuItem.name}" violates dietary or allergy constraints: ${violations.join(' ')}`,
+        400,
+        'DIETARY_ALLERGY_VIOLATION'
+      );
+    }
+  }
+
+  private async revalidateOrderParticipantsBeforeFinalize(
+    order: GroupOrderDto
+  ): Promise<void> {
+    const activeParticipants = order.participants.filter((p) => p.items.length > 0);
+    if (activeParticipants.length === 0) return;
+
+    const store = this.getStore();
+    const [ctx, menu] = await Promise.all([
+      store.getGroupPreferencesContext(order.groupId),
+      this.menuService.getRestaurantMenu(order.restaurantId)
+    ]);
+
+    const menuItemsById = new Map<string, MenuItemDto>(
+      menu.categories.flatMap((category) => category.items.map((item) => [item.id, item]))
+    );
+    const memberByUserId = new Map(
+      (ctx?.members ?? []).map((member) => [member.userId, member])
+    );
+
+    for (const participant of activeParticipants) {
+      const member = memberByUserId.get(participant.userId);
+      const user = member ? null : await store.findUserById(participant.userId);
+      const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
+        orderMaxIndividualBudget: order.maxIndividualBudget,
+        participantBudgetLimit:
+          participant.budgetLimit ?? member?.maxIndividualBudget ?? null,
+        profileFoodBudget: user?.profile.foodBudget ?? null
+      });
+
+      if (
+        effectiveBudget !== null &&
+        toCents(participant.individualSubtotal) > toCents(effectiveBudget)
+      ) {
+        throw new AppError(
+          `${participant.fullName} exceeds their individual budget limit ($${effectiveBudget.toFixed(2)} limit vs $${participant.individualSubtotal.toFixed(2)} selected).`,
+          400,
+          'BUDGET_EXCEEDED'
+        );
+      }
+
+      if (!member) continue;
+      for (const cartItem of participant.items) {
+        const menuItem = menuItemsById.get(cartItem.menuItemId);
+        if (!menuItem) continue;
+        const violations = findMenuItemConstraintViolations({
+          item: menuItem,
+          dietaryStyle: member.dietaryStyle,
+          allergies: member.foodAllergies,
+          strictRestrictions: member.dietaryRestrictions
+        });
+        if (violations.length > 0) {
+          throw new AppError(
+            `${participant.fullName}'s selected item "${cartItem.itemName}" violates dietary or allergy constraints: ${violations.join(' ')}`,
+            400,
+            'DIETARY_ALLERGY_VIOLATION'
+          );
+        }
+      }
+    }
   }
 
   public async listOrdersForUser(userId: string): Promise<GroupOrderDto[]> {
@@ -228,7 +342,8 @@ export class SquadOrderService {
       deliveryAddress: input.deliveryAddress?.trim() ?? '',
       maxIndividualBudget: input.maxIndividualBudget ?? null,
       instructions: input.instructions?.trim() ?? '',
-      openImmediately: input.openImmediately ?? true
+      openImmediately: input.openImmediately ?? true,
+      diningPlanId: input.diningPlanId ?? null
     });
   }
 
@@ -251,9 +366,26 @@ export class SquadOrderService {
       }
     }
 
+    const nextFulfillmentType = input.fulfillmentType ?? order.fulfillmentType;
+    const nextDeliveryAddress =
+      input.deliveryAddress !== undefined
+        ? input.deliveryAddress.trim()
+        : order.deliveryAddress.trim();
+    if (nextFulfillmentType === 'DELIVERY' && nextDeliveryAddress.length < 3) {
+      throw new AppError(
+        'A valid delivery address is required for delivery orders.',
+        400,
+        'DELIVERY_ADDRESS_REQUIRED'
+      );
+    }
+
     const store = this.getStore();
     const updated = await store.updateGroupOrder(orderId, {
       ...input,
+      deliveryAddress:
+        input.deliveryAddress !== undefined ? nextDeliveryAddress : undefined,
+      instructions:
+        input.instructions !== undefined ? input.instructions.trim() : undefined,
       orderDeadline: input.orderDeadline
         ? new Date(Date.parse(input.orderDeadline)).toISOString()
         : undefined
@@ -295,6 +427,7 @@ export class SquadOrderService {
   ): Promise<GroupOrderDto> {
     const { order } = await this.loadAuthorizedOrder(orderId, actorUserId);
     await this.assertHost(order.groupId, actorUserId);
+    await this.revalidateOrderParticipantsBeforeFinalize(order);
     const store = this.getStore();
     return store.transitionGroupOrderStatus({
       orderId,
@@ -311,6 +444,7 @@ export class SquadOrderService {
   ): Promise<GroupOrderDto> {
     const { order } = await this.loadAuthorizedOrder(orderId, actorUserId);
     await this.assertHost(order.groupId, actorUserId);
+    await this.revalidateOrderParticipantsBeforeFinalize(order);
     const store = this.getStore();
     return store.transitionGroupOrderStatus({
       orderId,
@@ -370,6 +504,14 @@ export class SquadOrderService {
       order.restaurantId,
       input.menuItemId
     );
+    if (!menuItem.isAvailable) {
+      throw new AppError(
+        `Menu item "${menuItem.name}" is currently unavailable.`,
+        400,
+        'MENU_ITEM_UNAVAILABLE'
+      );
+    }
+    await this.assertMemberCartItemSafety(order.groupId, actorUserId, menuItem);
     const customizations = this.resolveSelectedCustomizations(
       menuItem,
       input.customizationIds ?? []
@@ -395,22 +537,41 @@ export class SquadOrderService {
     const { order, membership } = await this.loadAuthorizedOrder(orderId, actorUserId);
     const isHost = membership.role === 'HOST';
 
+    const ownerParticipant = order.participants.find((p) =>
+      p.items.some((i) => i.id === cartItemId)
+    );
+    const existingItem = ownerParticipant?.items.find((i) => i.id === cartItemId);
+    if (!existingItem) {
+      throw new AppError('Cart item not found.', 404, 'CART_ITEM_NOT_FOUND');
+    }
+
+    const isQuantityIncrease =
+      input.quantity !== undefined && input.quantity > existingItem.quantity;
+
     let customizations: MenuItemCustomizationDto[] | undefined;
-    if (input.customizationIds !== undefined) {
-      const existingItem = order.participants
-        .flatMap((p) => p.items)
-        .find((i) => i.id === cartItemId);
-      if (!existingItem) {
-        throw new AppError('Cart item not found.', 404, 'CART_ITEM_NOT_FOUND');
-      }
+    if (input.customizationIds !== undefined || isQuantityIncrease) {
       const { item: menuItem } = await this.menuService.getMenuItem(
         order.restaurantId,
         existingItem.menuItemId
       );
-      customizations = this.resolveSelectedCustomizations(
-        menuItem,
-        input.customizationIds
+      if (!menuItem.isAvailable) {
+        throw new AppError(
+          `Menu item "${menuItem.name}" is currently unavailable.`,
+          400,
+          'MENU_ITEM_UNAVAILABLE'
+        );
+      }
+      await this.assertMemberCartItemSafety(
+        order.groupId,
+        ownerParticipant?.userId ?? actorUserId,
+        menuItem
       );
+      if (input.customizationIds !== undefined) {
+        customizations = this.resolveSelectedCustomizations(
+          menuItem,
+          input.customizationIds
+        );
+      }
     }
 
     const store = this.getStore();

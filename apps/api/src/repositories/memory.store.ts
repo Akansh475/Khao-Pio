@@ -44,13 +44,20 @@ import {
   type VotingSessionDto,
   type VotingSessionStatus
 } from '@squadchoice/shared';
-import { calculateOrderCostBreakdown } from '../engine/orderCost.js';
+import {
+  buildEffectiveMemberPreference,
+  resolveMergedMemberPreferenceUpdate
+} from '../engine/constraints.js';
+import {
+  calculateOrderCostBreakdown,
+  resolveParticipantEffectiveBudgetUsd
+} from '../engine/orderCost.js';
+import { toCents } from '../engine/paymentAllocation.js';
 import { AppError } from '../utils/apiResponse.js';
 import {
   buildPaymentReconciliation,
   deriveDiningVotingState,
   derivePaymentSessionStatusAfterRefund,
-  inferDietaryStyleFromProfile,
   isPaymentSessionExpired,
   NON_EXPIRABLE_PAYMENT_STATUSES,
   VALID_ORDER_TRANSITIONS,
@@ -108,7 +115,7 @@ interface MemoryInvitation {
 interface MemoryStoredPreference {
   groupId: string;
   userId: string;
-  payload: UpdateMemberPreferencePayload;
+  payload: Required<UpdateMemberPreferencePayload>;
   updatedAt: string;
 }
 
@@ -180,6 +187,7 @@ interface MemoryOrderParticipant {
 interface MemoryGroupOrder {
   id: string;
   groupId: string;
+  diningPlanId: string | null;
   createdByUserId: string;
   restaurantId: string;
   restaurant: RestaurantDto;
@@ -510,6 +518,15 @@ export class InMemoryTestStore implements DataStore {
     for (const [id, voteSession] of this.votingSessions.entries()) {
       if (voteSession.groupId === groupId) this.votingSessions.delete(id);
     }
+    for (const [id, plan] of this.diningPlans.entries()) {
+      if (plan.groupId === groupId) this.diningPlans.delete(id);
+    }
+    for (const [id, order] of this.groupOrders.entries()) {
+      if (order.groupId === groupId) this.groupOrders.delete(id);
+    }
+    for (const [id, ps] of this.paymentSessions.entries()) {
+      if (ps.groupId === groupId) this.paymentSessions.delete(id);
+    }
   }
 
   public async createInvitation(input: CreateInvitationInput): Promise<GroupInvitationDto> {
@@ -699,43 +716,18 @@ export class InMemoryTestStore implements DataStore {
     const members: MemberGroupPreferenceDto[] = groupMemberships.map((m) => {
       const user = this.users.get(m.userId)!;
       const stored = this.groupPreferences.get(this.membershipKey(groupId, m.userId));
-      if (stored) {
-        return {
-          groupId,
-          userId: m.userId,
-          fullName: user.profile.fullName,
-          avatarUrl: user.profile.avatarUrl,
-          role: m.role,
-          ...stored.payload,
-          hasCustomGroupPreferences: true,
-          updatedAt: stored.updatedAt
-        };
-      }
-
-      const profileDietary = user.profile.dietaryPreferences;
-      return {
+      return buildEffectiveMemberPreference({
         groupId,
         userId: m.userId,
-        fullName: user.profile.fullName,
-        avatarUrl: user.profile.avatarUrl,
         role: m.role,
-        preferredCuisines: [...user.profile.favouriteCuisines],
-        dietaryStyle: inferDietaryStyleFromProfile(profileDietary),
-        dietaryRestrictions: profileDietary.filter(
-          (d) =>
-            !['vegan', 'vegetarian', 'pescatarian', 'eggetarian', 'omnivore'].includes(
-              d.toLowerCase()
-            )
-        ),
-        foodAllergies: [...user.profile.foodRestrictions],
-        maxIndividualBudget: user.profile.foodBudget,
-        preferredFoodCategories: [],
-        dislikedIngredients: [],
-        ambiencePreferences: [],
-        additionalNotes: '',
-        hasCustomGroupPreferences: false,
-        updatedAt: user.profile.updatedAt
-      };
+        profile: user.profile,
+        custom: stored
+          ? {
+              ...stored.payload,
+              updatedAt: stored.updatedAt
+            }
+          : null
+      });
     });
 
     return {
@@ -754,17 +746,23 @@ export class InMemoryTestStore implements DataStore {
     const key = this.membershipKey(groupId, userId);
     if (!this.memberships.has(key)) return null;
 
+    const currentCtx = await this.getGroupPreferencesContext(groupId);
+    const currentMember = currentCtx?.members.find((m) => m.userId === userId);
+    if (!currentMember) return null;
+
+    const merged = resolveMergedMemberPreferenceUpdate(currentMember, input);
+
     this.groupPreferences.set(key, {
       groupId,
       userId,
       payload: {
-        ...input,
-        preferredCuisines: [...input.preferredCuisines],
-        dietaryRestrictions: [...input.dietaryRestrictions],
-        foodAllergies: [...input.foodAllergies],
-        preferredFoodCategories: [...input.preferredFoodCategories],
-        dislikedIngredients: [...input.dislikedIngredients],
-        ambiencePreferences: [...input.ambiencePreferences]
+        ...merged,
+        preferredCuisines: [...merged.preferredCuisines],
+        dietaryRestrictions: [...merged.dietaryRestrictions],
+        foodAllergies: [...merged.foodAllergies],
+        preferredFoodCategories: [...merged.preferredFoodCategories],
+        dislikedIngredients: [...merged.dislikedIngredients],
+        ambiencePreferences: [...merged.ambiencePreferences]
       },
       updatedAt: new Date().toISOString()
     });
@@ -1009,10 +1007,10 @@ export class InMemoryTestStore implements DataStore {
       status: plan.status
     });
 
-    if (derived.selectedShortlistItemId && !plan.selectedShortlistItemId) {
-      plan.selectedShortlistItemId = derived.selectedShortlistItemId;
-      plan.status = derived.status;
-    }
+    const linkedOrder =
+      Array.from(this.groupOrders.values())
+        .filter((o) => o.diningPlanId === plan.id && o.status !== 'CANCELLED')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
 
     return {
       id: plan.id,
@@ -1037,6 +1035,7 @@ export class InMemoryTestStore implements DataStore {
       tiedShortlistItemIds: derived.tiedShortlistItemIds,
       selectedShortlistItemId: derived.selectedShortlistItemId,
       selectedItem: derived.selectedItem,
+      linkedOrderId: linkedOrder?.id ?? null,
       handoffStatus: plan.handoffStatus,
       handoffExternalUrl: plan.handoffExternalUrl,
       handoffOpenedAt: plan.handoffOpenedAt,
@@ -1267,13 +1266,14 @@ export class InMemoryTestStore implements DataStore {
         .map((i) => ({ ...i, customizations: [...i.customizations] }));
       const individualSubtotal =
         Math.round(items.reduce((sum, i) => sum + i.lineTotal, 0) * 100) / 100;
-      const effectiveBudget =
-        order.maxIndividualBudget !== null
-          ? order.maxIndividualBudget
-          : p.budgetLimit ?? user?.profile.foodBudget ?? null;
+      const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
+        orderMaxIndividualBudget: order.maxIndividualBudget,
+        participantBudgetLimit: p.budgetLimit,
+        profileFoodBudget: user?.profile.foodBudget ?? null
+      });
       const budgetUtilizationPercent =
         effectiveBudget !== null && effectiveBudget > 0
-          ? Math.round((individualSubtotal / effectiveBudget) * 100)
+          ? Math.round((toCents(individualSubtotal) / toCents(effectiveBudget)) * 100)
           : null;
 
       return {
@@ -1290,7 +1290,8 @@ export class InMemoryTestStore implements DataStore {
         items,
         individualSubtotal,
         budgetUtilizationPercent,
-        isOverBudget: effectiveBudget !== null && individualSubtotal > effectiveBudget
+        isOverBudget:
+          effectiveBudget !== null && toCents(individualSubtotal) > toCents(effectiveBudget)
       };
     });
 
@@ -1307,6 +1308,7 @@ export class InMemoryTestStore implements DataStore {
       id: order.id,
       groupId: order.groupId,
       groupName: group?.name ?? 'Squad',
+      diningPlanId: order.diningPlanId,
       createdByUserId: order.createdByUserId,
       restaurantId: order.restaurantId,
       restaurant: { ...order.restaurant },
@@ -1332,6 +1334,23 @@ export class InMemoryTestStore implements DataStore {
   }
 
   public async createGroupOrder(input: CreateGroupOrderInput): Promise<GroupOrderDto> {
+    if (input.diningPlanId) {
+      const plan = this.diningPlans.get(input.diningPlanId);
+      if (!plan || plan.groupId !== input.groupId) {
+        throw new AppError('Dining plan not found.', 404, 'DINING_PLAN_NOT_FOUND');
+      }
+      const existingOrder = Array.from(this.groupOrders.values()).find(
+        (o) => o.diningPlanId === input.diningPlanId && o.status !== 'CANCELLED'
+      );
+      if (existingOrder) {
+        throw new AppError(
+          'A group order has already been created for this dining plan.',
+          409,
+          'DINING_PLAN_ORDER_ALREADY_EXISTS'
+        );
+      }
+    }
+
     const now = new Date().toISOString();
     const orderId = crypto.randomUUID();
     const creator = this.users.get(input.createdByUserId);
@@ -1366,6 +1385,7 @@ export class InMemoryTestStore implements DataStore {
     const order: MemoryGroupOrder = {
       id: orderId,
       groupId: input.groupId,
+      diningPlanId: input.diningPlanId ?? null,
       createdByUserId: input.createdByUserId,
       restaurantId: input.restaurantId,
       restaurant: { ...input.restaurant },
@@ -1616,27 +1636,37 @@ export class InMemoryTestStore implements DataStore {
       order.participants.push(participant);
     }
 
-    const customizationTotal =
-      Math.round(input.customizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100;
-    const unitPrice = Math.round(input.menuItem.price * 100) / 100;
-    const lineTotal = Math.round((unitPrice + customizationTotal) * input.quantity * 100) / 100;
+    const unitCents = toCents(input.menuItem.price);
+    const custCents = input.customizations.reduce(
+      (s, c) => s + toCents(c.priceDelta),
+      0
+    );
+    const lineTotalCents = (unitCents + custCents) * input.quantity;
+    const unitPrice = unitCents / 100;
+    const customizationTotal = custCents / 100;
+    const lineTotal = lineTotalCents / 100;
 
-    const currentSubtotal = order.cartItems
+    const currentSubtotalCents = order.cartItems
       .filter((i) => i.participantId === participant!.id)
-      .reduce((s, i) => s + i.lineTotal, 0);
+      .reduce((s, i) => s + toCents(i.lineTotal), 0);
+
+    const user = this.users.get(input.userId);
+    const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
+      orderMaxIndividualBudget: order.maxIndividualBudget,
+      participantBudgetLimit: participant.budgetLimit,
+      profileFoodBudget: user?.profile.foodBudget ?? null
+    });
 
     if (
-      order.maxIndividualBudget !== null &&
-      currentSubtotal + lineTotal > order.maxIndividualBudget + 0.001
+      effectiveBudget !== null &&
+      currentSubtotalCents + lineTotalCents > toCents(effectiveBudget)
     ) {
       throw new AppError(
-        `Adding this item ($${(currentSubtotal + lineTotal).toFixed(2)}) exceeds the order's maximum individual budget ($${order.maxIndividualBudget.toFixed(2)}).`,
+        `Adding this item ($${((currentSubtotalCents + lineTotalCents) / 100).toFixed(2)}) exceeds your individual budget ($${effectiveBudget.toFixed(2)}).`,
         400,
         'BUDGET_EXCEEDED'
       );
     }
-
-    const user = this.users.get(input.userId);
     const customizations: CartItemCustomizationSelectionDto[] = input.customizations.map((c) => ({
       id: crypto.randomUUID(),
       customizationId: c.id,
@@ -1698,21 +1728,33 @@ export class InMemoryTestStore implements DataStore {
           priceDelta: c.priceDelta
         }))
       : item.customizations;
-    const nextCustTotal =
-      Math.round(nextCustomizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100;
-    const nextLineTotal =
-      Math.round((item.unitPrice + nextCustTotal) * nextQuantity * 100) / 100;
+    const nextCustCents = nextCustomizations.reduce(
+      (s, c) => s + toCents(c.priceDelta),
+      0
+    );
+    const nextLineTotalCents =
+      (toCents(item.unitPrice) + nextCustCents) * nextQuantity;
+    const nextCustTotal = nextCustCents / 100;
+    const nextLineTotal = nextLineTotalCents / 100;
 
-    const otherSubtotal = order.cartItems
+    const otherSubtotalCents = order.cartItems
       .filter((i) => i.participantId === item.participantId && i.id !== item.id)
-      .reduce((s, i) => s + i.lineTotal, 0);
+      .reduce((s, i) => s + toCents(i.lineTotal), 0);
+
+    const participant = order.participants.find((p) => p.id === item.participantId);
+    const ownerUser = this.users.get(item.userId);
+    const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
+      orderMaxIndividualBudget: order.maxIndividualBudget,
+      participantBudgetLimit: participant?.budgetLimit ?? null,
+      profileFoodBudget: ownerUser?.profile.foodBudget ?? null
+    });
 
     if (
-      order.maxIndividualBudget !== null &&
-      otherSubtotal + nextLineTotal > order.maxIndividualBudget + 0.001
+      effectiveBudget !== null &&
+      otherSubtotalCents + nextLineTotalCents > toCents(effectiveBudget)
     ) {
       throw new AppError(
-        `Updated total ($${(otherSubtotal + nextLineTotal).toFixed(2)}) exceeds the maximum individual budget ($${order.maxIndividualBudget.toFixed(2)}).`,
+        `Updated total ($${((otherSubtotalCents + nextLineTotalCents) / 100).toFixed(2)}) exceeds the individual budget ($${effectiveBudget.toFixed(2)}).`,
         400,
         'BUDGET_EXCEEDED'
       );

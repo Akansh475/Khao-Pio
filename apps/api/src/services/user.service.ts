@@ -19,13 +19,21 @@ export class UserService {
     input: UpdateProfilePayload
   ): Promise<AuthUserDto> {
     const store = this.getStore();
+    const existing = await store.findUserById(userId);
+    if (!existing) {
+      throw new AppError('User profile not found.', 404, 'USER_NOT_FOUND');
+    }
+
     const updated = await store.updateUserProfile(userId, {
-      fullName: input.fullName,
-      avatarUrl: input.avatarUrl ?? null,
-      foodBudget: input.foodBudget ?? null,
-      dietaryPreferences: input.dietaryPreferences,
-      favouriteCuisines: input.favouriteCuisines,
-      foodRestrictions: input.foodRestrictions
+      fullName: input.fullName ?? existing.profile.fullName,
+      avatarUrl:
+        input.avatarUrl !== undefined ? input.avatarUrl : existing.profile.avatarUrl,
+      foodBudget:
+        input.foodBudget !== undefined ? input.foodBudget : existing.profile.foodBudget,
+      dietaryPreferences:
+        input.dietaryPreferences ?? existing.profile.dietaryPreferences,
+      favouriteCuisines: input.favouriteCuisines ?? existing.profile.favouriteCuisines,
+      foodRestrictions: input.foodRestrictions ?? existing.profile.foodRestrictions
     });
 
     if (!updated) {

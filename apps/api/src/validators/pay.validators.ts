@@ -3,12 +3,14 @@ import { z } from 'zod';
 export const createPaymentSessionSchema = z.object({
   orderId: z.string().uuid('Provide a valid group order ID.'),
   splitStrategy: z.enum(['HOST_PAYS', 'EQUAL_SPLIT', 'ITEM_WISE']).default('EQUAL_SPLIT'),
+  includeZeroItemParticipantsInEqualSplit: z.boolean().optional().default(true),
   expiresInMinutes: z.coerce.number().int().min(15).max(10080).optional().default(1440),
   openForCheckout: z.boolean().optional().default(true)
 });
 
 export const selectPaymentStrategySchema = z.object({
   splitStrategy: z.enum(['HOST_PAYS', 'EQUAL_SPLIT', 'ITEM_WISE']),
+  includeZeroItemParticipantsInEqualSplit: z.boolean().optional().default(true),
   openForCheckout: z.boolean().optional().default(true)
 });
 

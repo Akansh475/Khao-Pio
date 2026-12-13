@@ -56,13 +56,20 @@ import {
   type VotingSessionDto,
   type VotingSessionStatus
 } from '@squadchoice/shared';
-import { calculateOrderCostBreakdown } from '../engine/orderCost.js';
+import {
+  buildEffectiveMemberPreference,
+  resolveMergedMemberPreferenceUpdate
+} from '../engine/constraints.js';
+import {
+  calculateOrderCostBreakdown,
+  resolveParticipantEffectiveBudgetUsd
+} from '../engine/orderCost.js';
+import { toCents } from '../engine/paymentAllocation.js';
 import { AppError } from '../utils/apiResponse.js';
 import {
   buildPaymentReconciliation,
   deriveDiningVotingState,
   derivePaymentSessionStatusAfterRefund,
-  inferDietaryStyleFromProfile,
   isPaymentSessionExpired,
   NON_EXPIRABLE_PAYMENT_STATUSES,
   VALID_ORDER_TRANSITIONS,
@@ -863,14 +870,31 @@ export class PostgresDataStore implements DataStore {
   }
 
   public async removeMember(groupId: string, targetUserId: string): Promise<boolean> {
-    const result = await this.pool.query(
-      `
-      DELETE FROM group_memberships
-      WHERE group_id = $1 AND user_id = $2 AND role = 'MEMBER'
-      `,
-      [groupId, targetUserId]
-    );
-    return (result.rowCount ?? 0) > 0;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(
+        `
+        DELETE FROM group_memberships
+        WHERE group_id = $1 AND user_id = $2 AND role = 'MEMBER'
+        `,
+        [groupId, targetUserId]
+      );
+      const removed = (result.rowCount ?? 0) > 0;
+      if (removed) {
+        await client.query(
+          'DELETE FROM group_member_preferences WHERE group_id = $1 AND user_id = $2',
+          [groupId, targetUserId]
+        );
+      }
+      await client.query('COMMIT');
+      return removed;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   public async leaveGroup(
@@ -917,6 +941,10 @@ export class PostgresDataStore implements DataStore {
 
       await client.query(
         'DELETE FROM group_memberships WHERE group_id = $1 AND user_id = $2',
+        [groupId, userId]
+      );
+      await client.query(
+        'DELETE FROM group_member_preferences WHERE group_id = $1 AND user_id = $2',
         [groupId, userId]
       );
       await client.query('UPDATE groups SET updated_at = now() WHERE id = $1', [groupId]);
@@ -1000,51 +1028,36 @@ export class PostgresDataStore implements DataStore {
       [groupId]
     );
 
-    const members: MemberGroupPreferenceDto[] = rowsRes.rows.map((row) => {
-      const hasCustom = Boolean(row.pref_id);
-      if (hasCustom) {
-        return {
-          groupId,
-          userId: row.user_id,
-          fullName: row.full_name,
-          avatarUrl: row.avatar_url,
-          role: row.role,
-          preferredCuisines: row.preferred_cuisines ?? [],
-          dietaryStyle: row.dietary_style ?? 'omnivore',
-          dietaryRestrictions: row.dietary_restrictions ?? [],
-          foodAllergies: row.food_allergies ?? [],
-          maxIndividualBudget: toNumberOrNull(row.max_individual_budget),
-          preferredFoodCategories: row.preferred_food_categories ?? [],
-          dislikedIngredients: row.disliked_ingredients ?? [],
-          ambiencePreferences: row.ambience_preferences ?? [],
-          additionalNotes: row.additional_notes ?? '',
-          hasCustomGroupPreferences: true,
-          updatedAt: toIso(row.pref_updated_at ?? row.profile_updated_at)
-        };
-      }
-
-      const profileDietary = row.profile_dietary_preferences ?? [];
-      return {
+    const members: MemberGroupPreferenceDto[] = rowsRes.rows.map((row) =>
+      buildEffectiveMemberPreference({
         groupId,
         userId: row.user_id,
-        fullName: row.full_name,
-        avatarUrl: row.avatar_url,
         role: row.role,
-        preferredCuisines: row.profile_favourite_cuisines ?? [],
-        dietaryStyle: inferDietaryStyleFromProfile(profileDietary),
-        dietaryRestrictions: profileDietary.filter(
-          (d) => !['vegan', 'vegetarian', 'pescatarian', 'eggetarian', 'omnivore'].includes(d.toLowerCase())
-        ),
-        foodAllergies: row.profile_food_restrictions ?? [],
-        maxIndividualBudget: toNumberOrNull(row.food_budget),
-        preferredFoodCategories: [],
-        dislikedIngredients: [],
-        ambiencePreferences: [],
-        additionalNotes: '',
-        hasCustomGroupPreferences: false,
-        updatedAt: toIso(row.profile_updated_at)
-      };
-    });
+        profile: {
+          fullName: row.full_name,
+          avatarUrl: row.avatar_url,
+          foodBudget: toNumberOrNull(row.food_budget),
+          dietaryPreferences: row.profile_dietary_preferences ?? [],
+          favouriteCuisines: row.profile_favourite_cuisines ?? [],
+          foodRestrictions: row.profile_food_restrictions ?? [],
+          updatedAt: toIso(row.profile_updated_at)
+        },
+        custom: row.pref_id
+          ? {
+              preferredCuisines: row.preferred_cuisines ?? [],
+              dietaryStyle: row.dietary_style ?? 'omnivore',
+              dietaryRestrictions: row.dietary_restrictions ?? [],
+              foodAllergies: row.food_allergies ?? [],
+              maxIndividualBudget: toNumberOrNull(row.max_individual_budget),
+              preferredFoodCategories: row.preferred_food_categories ?? [],
+              dislikedIngredients: row.disliked_ingredients ?? [],
+              ambiencePreferences: row.ambience_preferences ?? [],
+              additionalNotes: row.additional_notes ?? '',
+              updatedAt: toIso(row.pref_updated_at ?? row.profile_updated_at)
+            }
+          : null
+      })
+    );
 
     return {
       groupId: group.id,
@@ -1059,6 +1072,14 @@ export class PostgresDataStore implements DataStore {
     userId: string,
     input: UpdateMemberPreferencePayload
   ): Promise<MemberGroupPreferenceDto | null> {
+    const currentCtx = await this.getGroupPreferencesContext(groupId);
+    const currentMember = currentCtx?.members.find((m) => m.userId === userId);
+    if (!currentMember) {
+      return null;
+    }
+
+    const merged = resolveMergedMemberPreferenceUpdate(currentMember, input);
+
     await this.pool.query(
       `
       INSERT INTO group_member_preferences (
@@ -1092,15 +1113,15 @@ export class PostgresDataStore implements DataStore {
       [
         groupId,
         userId,
-        input.preferredCuisines,
-        input.dietaryStyle,
-        input.dietaryRestrictions,
-        input.foodAllergies,
-        input.maxIndividualBudget,
-        input.preferredFoodCategories,
-        input.dislikedIngredients,
-        input.ambiencePreferences,
-        input.additionalNotes
+        merged.preferredCuisines,
+        merged.dietaryStyle,
+        merged.dietaryRestrictions,
+        merged.foodAllergies,
+        merged.maxIndividualBudget,
+        merged.preferredFoodCategories,
+        merged.dislikedIngredients,
+        merged.ambiencePreferences,
+        merged.additionalNotes
       ]
     );
 
@@ -1934,6 +1955,25 @@ export class PostgresDataStore implements DataStore {
       }
     }
 
+    const linkedOrderByPlanId = new Map<string, string>();
+    const linkedOrdersRes = await this.pool.query<{
+      id: string;
+      dining_plan_id: string;
+    }>(
+      `
+      SELECT id, dining_plan_id
+      FROM group_orders
+      WHERE dining_plan_id = ANY($1::uuid[]) AND status <> 'CANCELLED'
+      ORDER BY created_at DESC
+      `,
+      [planIds]
+    );
+    for (const lo of linkedOrdersRes.rows) {
+      if (!linkedOrderByPlanId.has(lo.dining_plan_id)) {
+        linkedOrderByPlanId.set(lo.dining_plan_id, lo.id);
+      }
+    }
+
     const results: DiningPlanDto[] = [];
     for (const row of rows) {
       const shortlist = shortlistByPlan.get(row.id) ?? [];
@@ -1983,6 +2023,7 @@ export class PostgresDataStore implements DataStore {
         tiedShortlistItemIds: derived.tiedShortlistItemIds,
         selectedShortlistItemId: derived.selectedShortlistItemId,
         selectedItem: derived.selectedItem,
+        linkedOrderId: linkedOrderByPlanId.get(row.id) ?? null,
         handoffStatus: row.handoff_status,
         handoffExternalUrl: row.handoff_external_url,
         handoffOpenedAt: row.handoff_opened_at ? toIso(row.handoff_opened_at) : null,
@@ -2561,6 +2602,7 @@ export class PostgresDataStore implements DataStore {
       id: string;
       group_id: string;
       group_name: string;
+      dining_plan_id: string | null;
       created_by_user_id: string;
       restaurant_id: string;
       restaurant_snapshot: RestaurantDto;
@@ -2802,13 +2844,14 @@ export class PostgresDataStore implements DataStore {
         Math.round(items.reduce((sum, i) => sum + i.lineTotal, 0) * 100) / 100;
       const orderRow = rows.find((r) => r.id === p.order_id);
       const orderMax = toNumberOrNull(orderRow?.max_individual_budget ?? null);
-      const effectiveBudget =
-        orderMax !== null
-          ? orderMax
-          : toNumberOrNull(p.budget_limit) ?? toNumberOrNull(p.food_budget);
+      const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
+        orderMaxIndividualBudget: orderMax,
+        participantBudgetLimit: toNumberOrNull(p.budget_limit),
+        profileFoodBudget: toNumberOrNull(p.food_budget)
+      });
       const budgetUtilizationPercent =
         effectiveBudget !== null && effectiveBudget > 0
-          ? Math.round((individualSubtotal / effectiveBudget) * 100)
+          ? Math.round((toCents(individualSubtotal) / toCents(effectiveBudget)) * 100)
           : null;
 
       const list = participantsByOrder.get(p.order_id) ?? [];
@@ -2826,7 +2869,8 @@ export class PostgresDataStore implements DataStore {
         items,
         individualSubtotal,
         budgetUtilizationPercent,
-        isOverBudget: effectiveBudget !== null && individualSubtotal > effectiveBudget
+        isOverBudget:
+          effectiveBudget !== null && toCents(individualSubtotal) > toCents(effectiveBudget)
       });
       participantsByOrder.set(p.order_id, list);
     }
@@ -2847,6 +2891,7 @@ export class PostgresDataStore implements DataStore {
         id: row.id,
         groupId: row.group_id,
         groupName: row.group_name,
+        diningPlanId: row.dining_plan_id ?? null,
         createdByUserId: row.created_by_user_id,
         restaurantId: row.restaurant_id,
         restaurant: row.restaurant_snapshot,
@@ -2878,19 +2923,46 @@ export class PostgresDataStore implements DataStore {
     try {
       await client.query('BEGIN');
 
+      if (input.diningPlanId) {
+        const planRes = await client.query<{ id: string }>(
+          'SELECT id FROM dining_plans WHERE id = $1 AND group_id = $2 FOR UPDATE',
+          [input.diningPlanId, input.groupId]
+        );
+        if (planRes.rows.length === 0) {
+          throw new AppError('Dining plan not found.', 404, 'DINING_PLAN_NOT_FOUND');
+        }
+        const dupOrderRes = await client.query<{ id: string }>(
+          `
+          SELECT id
+          FROM group_orders
+          WHERE dining_plan_id = $1 AND status <> 'CANCELLED'
+          LIMIT 1
+          `,
+          [input.diningPlanId]
+        );
+        if (dupOrderRes.rows.length > 0) {
+          throw new AppError(
+            'A group order has already been created for this dining plan.',
+            409,
+            'DINING_PLAN_ORDER_ALREADY_EXISTS'
+          );
+        }
+      }
+
       const initialStatus: GroupOrderStatus = input.openImmediately ? 'OPEN' : 'DRAFT';
       const orderRes = await client.query<{ id: string }>(
         `
         INSERT INTO group_orders (
-          group_id, created_by_user_id, restaurant_id, restaurant_snapshot, title,
+          group_id, dining_plan_id, created_by_user_id, restaurant_id, restaurant_snapshot, title,
           order_deadline, fulfillment_type, delivery_address, max_individual_budget,
           instructions, status
         )
-        VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11)
+        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12)
         RETURNING id
         `,
         [
           input.groupId,
+          input.diningPlanId ?? null,
           input.createdByUserId,
           input.restaurantId,
           JSON.stringify(input.restaurant),
@@ -3311,37 +3383,61 @@ export class PostgresDataStore implements DataStore {
 
       const orderMaxBudget = toNumberOrNull(order.max_individual_budget);
 
-      const partRes = await client.query<{ id: string }>(
+      const partRes = await client.query<{
+        id: string;
+        budget_limit: string | number | null;
+      }>(
         `
         INSERT INTO order_participants (order_id, user_id, budget_limit)
         VALUES ($1, $2, $3)
         ON CONFLICT (order_id, user_id)
         DO UPDATE SET order_id = EXCLUDED.order_id
-        RETURNING id
+        RETURNING id, budget_limit
         `,
         [input.orderId, input.userId, orderMaxBudget]
       );
       const participantId = partRes.rows[0].id;
+      const participantBudgetLimit = toNumberOrNull(partRes.rows[0].budget_limit);
 
-      const unitPrice = Math.round(input.menuItem.price * 100) / 100;
-      const customizationTotal =
-        Math.round(input.customizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100;
-      const newLineTotal =
-        Math.round((unitPrice + customizationTotal) * input.quantity * 100) / 100;
+      const profileRes = await client.query<{ food_budget: string | number | null }>(
+        'SELECT food_budget FROM user_profiles WHERE user_id = $1',
+        [input.userId]
+      );
+      const profileFoodBudget = toNumberOrNull(profileRes.rows[0]?.food_budget ?? null);
+      const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
+        orderMaxIndividualBudget: orderMaxBudget,
+        participantBudgetLimit,
+        profileFoodBudget
+      });
 
-      const subtotalRes = await client.query<{ subtotal: string | number }>(
-        `
-        SELECT COALESCE(SUM((unit_price + customization_total) * quantity), 0) AS subtotal
-        FROM order_cart_items
-        WHERE participant_id = $1
-        `,
+      const unitCents = toCents(input.menuItem.price);
+      const custCents = input.customizations.reduce((s, c) => s + toCents(c.priceDelta), 0);
+      const newLineTotalCents = (unitCents + custCents) * input.quantity;
+      const unitPrice = unitCents / 100;
+      const customizationTotal = custCents / 100;
+
+      const itemsRes = await client.query<{
+        unit_price: string | number;
+        customization_total: string | number;
+        quantity: number;
+      }>(
+        'SELECT unit_price, customization_total, quantity FROM order_cart_items WHERE participant_id = $1',
         [participantId]
       );
-      const existingSubtotal = Number(subtotalRes.rows[0]?.subtotal ?? 0);
+      const existingSubtotalCents = itemsRes.rows.reduce(
+        (sum, r) =>
+          sum +
+          (toCents(Number(r.unit_price)) + toCents(Number(r.customization_total))) *
+            r.quantity,
+        0
+      );
 
-      if (orderMaxBudget !== null && existingSubtotal + newLineTotal > orderMaxBudget + 0.001) {
+      if (
+        effectiveBudget !== null &&
+        existingSubtotalCents + newLineTotalCents > toCents(effectiveBudget)
+      ) {
         throw new AppError(
-          `Adding this item ($${(existingSubtotal + newLineTotal).toFixed(2)}) exceeds the order's maximum individual budget ($${orderMaxBudget.toFixed(2)}).`,
+          `Adding this item ($${((existingSubtotalCents + newLineTotalCents) / 100).toFixed(2)}) exceeds your individual budget ($${effectiveBudget.toFixed(2)}).`,
           400,
           'BUDGET_EXCEEDED'
         );
@@ -3471,26 +3567,57 @@ export class PostgresDataStore implements DataStore {
       }
 
       const nextQty = input.quantity ?? item.quantity;
-      const nextCustTotal = input.customizations
-        ? Math.round(input.customizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100
-        : Number(item.customization_total);
-      const unitPrice = Number(item.unit_price);
-      const nextLineTotal = Math.round((unitPrice + nextCustTotal) * nextQty * 100) / 100;
+      const nextCustCents = input.customizations
+        ? input.customizations.reduce((s, c) => s + toCents(c.priceDelta), 0)
+        : toCents(Number(item.customization_total));
+      const nextCustTotal = nextCustCents / 100;
+      const unitCents = toCents(Number(item.unit_price));
+      const nextLineTotalCents = (unitCents + nextCustCents) * nextQty;
 
-      const otherRes = await client.query<{ subtotal: string | number }>(
+      const otherRes = await client.query<{
+        unit_price: string | number;
+        customization_total: string | number;
+        quantity: number;
+      }>(
         `
-        SELECT COALESCE(SUM((unit_price + customization_total) * quantity), 0) AS subtotal
+        SELECT unit_price, customization_total, quantity
         FROM order_cart_items
         WHERE participant_id = $1 AND id <> $2
         `,
         [item.participant_id, item.id]
       );
-      const otherSubtotal = Number(otherRes.rows[0]?.subtotal ?? 0);
-      const orderMaxBudget = toNumberOrNull(order.max_individual_budget);
+      const otherSubtotalCents = otherRes.rows.reduce(
+        (sum, r) =>
+          sum +
+          (toCents(Number(r.unit_price)) + toCents(Number(r.customization_total))) *
+            r.quantity,
+        0
+      );
 
-      if (orderMaxBudget !== null && otherSubtotal + nextLineTotal > orderMaxBudget + 0.001) {
+      const budgetRes = await client.query<{
+        budget_limit: string | number | null;
+        food_budget: string | number | null;
+      }>(
+        `
+        SELECT op.budget_limit, up.food_budget
+        FROM order_participants op
+        LEFT JOIN user_profiles up ON up.user_id = op.user_id
+        WHERE op.id = $1
+        `,
+        [item.participant_id]
+      );
+      const effectiveBudget = resolveParticipantEffectiveBudgetUsd({
+        orderMaxIndividualBudget: toNumberOrNull(order.max_individual_budget),
+        participantBudgetLimit: toNumberOrNull(budgetRes.rows[0]?.budget_limit ?? null),
+        profileFoodBudget: toNumberOrNull(budgetRes.rows[0]?.food_budget ?? null)
+      });
+
+      if (
+        effectiveBudget !== null &&
+        otherSubtotalCents + nextLineTotalCents > toCents(effectiveBudget)
+      ) {
         throw new AppError(
-          `Updated total ($${(otherSubtotal + nextLineTotal).toFixed(2)}) exceeds the maximum individual budget ($${orderMaxBudget.toFixed(2)}).`,
+          `Updated total ($${((otherSubtotalCents + nextLineTotalCents) / 100).toFixed(2)}) exceeds the individual budget ($${effectiveBudget.toFixed(2)}).`,
           400,
           'BUDGET_EXCEEDED'
         );

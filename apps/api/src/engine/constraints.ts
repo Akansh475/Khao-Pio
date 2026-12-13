@@ -2,9 +2,13 @@ import type {
   DietaryStyle,
   GroupConflictDto,
   GroupPreferenceSummaryDto,
+  GroupRole,
   MemberGroupPreferenceDto,
-  RankedPreferenceItem
+  RankedPreferenceItem,
+  UpdateMemberPreferencePayload,
+  UserProfileDto
 } from '@squadchoice/shared';
+import { inferDietaryStyleFromProfile } from '../repositories/types.js';
 
 const DIETARY_STRICTNESS: Record<DietaryStyle, number> = {
   omnivore: 0,
@@ -68,6 +72,119 @@ export function getStrictestDietaryStyle(styles: DietaryStyle[]): DietaryStyle {
   return strictest;
 }
 
+const STYLE_LABELS = new Set(['vegan', 'vegetarian', 'pescatarian', 'eggetarian', 'omnivore']);
+
+/**
+ * Builds effective member group preferences by layering group-specific choices over
+ * global profile baselines while NEVER dropping global profile allergies or relaxing below
+ * global profile dietary style restrictions.
+ */
+export function buildEffectiveMemberPreference(params: {
+  groupId: string;
+  userId: string;
+  role: GroupRole;
+  profile: UserProfileDto;
+  custom?: {
+    preferredCuisines: string[];
+    dietaryStyle: DietaryStyle;
+    dietaryRestrictions: string[];
+    foodAllergies: string[];
+    maxIndividualBudget: number | null;
+    preferredFoodCategories: string[];
+    dislikedIngredients: string[];
+    ambiencePreferences: string[];
+    additionalNotes: string;
+    updatedAt: string;
+  } | null;
+}): MemberGroupPreferenceDto {
+  const { groupId, userId, role, profile, custom } = params;
+  const profileStyle = inferDietaryStyleFromProfile(profile.dietaryPreferences);
+  const profileRestrictions = profile.dietaryPreferences.filter(
+    (d) => !STYLE_LABELS.has(d.trim().toLowerCase())
+  );
+
+  if (!custom) {
+    return {
+      groupId,
+      userId,
+      fullName: profile.fullName,
+      avatarUrl: profile.avatarUrl,
+      role,
+      preferredCuisines: [...profile.favouriteCuisines],
+      dietaryStyle: profileStyle,
+      dietaryRestrictions: profileRestrictions,
+      foodAllergies: dedupePreservingCase(profile.foodRestrictions),
+      maxIndividualBudget: profile.foodBudget,
+      preferredFoodCategories: [],
+      dislikedIngredients: [],
+      ambiencePreferences: [],
+      additionalNotes: '',
+      hasCustomGroupPreferences: false,
+      updatedAt: profile.updatedAt
+    };
+  }
+
+  return {
+    groupId,
+    userId,
+    fullName: profile.fullName,
+    avatarUrl: profile.avatarUrl,
+    role,
+    preferredCuisines: [...custom.preferredCuisines],
+    dietaryStyle: getStrictestDietaryStyle([profileStyle, custom.dietaryStyle]),
+    dietaryRestrictions: dedupePreservingCase([
+      ...profileRestrictions,
+      ...custom.dietaryRestrictions
+    ]),
+    foodAllergies: dedupePreservingCase([
+      ...profile.foodRestrictions,
+      ...custom.foodAllergies
+    ]),
+    maxIndividualBudget: custom.maxIndividualBudget,
+    preferredFoodCategories: [...custom.preferredFoodCategories],
+    dislikedIngredients: [...custom.dislikedIngredients],
+    ambiencePreferences: [...custom.ambiencePreferences],
+    additionalNotes: custom.additionalNotes,
+    hasCustomGroupPreferences: true,
+    updatedAt: custom.updatedAt
+  };
+}
+
+/**
+ * Resolves a partial `UpdateMemberPreferencePayload` against the member's current effective
+ * preference state so omitted fields are preserved rather than overwritten by defaults.
+ */
+export function resolveMergedMemberPreferenceUpdate(
+  current: MemberGroupPreferenceDto,
+  input: UpdateMemberPreferencePayload
+): {
+  preferredCuisines: string[];
+  dietaryStyle: DietaryStyle;
+  dietaryRestrictions: string[];
+  foodAllergies: string[];
+  maxIndividualBudget: number | null;
+  preferredFoodCategories: string[];
+  dislikedIngredients: string[];
+  ambiencePreferences: string[];
+  additionalNotes: string;
+} {
+  return {
+    preferredCuisines: input.preferredCuisines ?? [...current.preferredCuisines],
+    dietaryStyle: input.dietaryStyle ?? current.dietaryStyle,
+    dietaryRestrictions: input.dietaryRestrictions ?? [...current.dietaryRestrictions],
+    foodAllergies: input.foodAllergies ?? [...current.foodAllergies],
+    maxIndividualBudget:
+      input.maxIndividualBudget !== undefined
+        ? input.maxIndividualBudget
+        : current.maxIndividualBudget,
+    preferredFoodCategories:
+      input.preferredFoodCategories ?? [...current.preferredFoodCategories],
+    dislikedIngredients: input.dislikedIngredients ?? [...current.dislikedIngredients],
+    ambiencePreferences: input.ambiencePreferences ?? [...current.ambiencePreferences],
+    additionalNotes: input.additionalNotes ?? current.additionalNotes
+  };
+}
+
 export function buildGroupPreferenceSummary(params: {
   groupId: string;
   groupName: string;
@@ -80,10 +197,14 @@ export function buildGroupPreferenceSummary(params: {
   const submittedCount = members.filter(
     (m) =>
       m.hasCustomGroupPreferences ||
+      m.dietaryStyle !== 'omnivore' ||
       m.preferredCuisines.length > 0 ||
       m.dietaryRestrictions.length > 0 ||
       m.foodAllergies.length > 0 ||
       m.preferredFoodCategories.length > 0 ||
+      m.dislikedIngredients.length > 0 ||
+      m.ambiencePreferences.length > 0 ||
+      m.additionalNotes.trim().length > 0 ||
       m.maxIndividualBudget !== null
   ).length;
 

@@ -65,3 +65,20 @@ export const nullableBudgetSchema = z
     }
     return Math.round(num * 100) / 100;
   });
+
+export const optionalNullableBudgetSchema = z
+  .union([z.number(), z.string(), z.null()])
+  .optional()
+  .transform((val, ctx) => {
+    if (val === undefined) return undefined;
+    if (val === null || val === '') return null;
+    const num = typeof val === 'number' ? val : Number(val);
+    if (!Number.isFinite(num) || num < 0 || num > 100000) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Budget must be a valid non-negative number up to 100,000.'
+      });
+      return z.NEVER;
+    }
+    return Math.round(num * 100) / 100;
+  });

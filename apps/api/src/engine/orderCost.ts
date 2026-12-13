@@ -3,13 +3,50 @@ import type {
   OrderFulfillmentType,
   RestaurantDto
 } from '@squadchoice/shared';
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
+import { toCents } from './paymentAllocation.js';
 
 export const SHARED_DELIVERY_FEE_USD = 4.99;
 export const SHARED_PACKAGING_FEE_USD = 1.5;
+
+export const SHARED_DELIVERY_FEE_CENTS = 499;
+export const SHARED_PACKAGING_FEE_CENTS = 150;
+
+function centsToUsd(cents: number): number {
+  return Math.round(cents) / 100;
+}
+
+/**
+ * Computes integer percentage of minor-unit cents using deterministic half-up rounding
+ * (eliminates IEEE-754 float truncation on `.xx5` decimal boundaries such as 15% of $15.50).
+ */
+export function calculatePercentOfCents(baseCents: number, ratePercent: number): number {
+  if (baseCents <= 0 || ratePercent <= 0) return 0;
+  const basisPoints = Math.round(ratePercent * 100);
+  return Math.floor((baseCents * basisPoints + 5000) / 10000);
+}
+
+/**
+ * Computes the strict effective individual budget ceiling for a group order participant
+ * using the tightest non-null constraint among order-wide cap and participant/profile budget.
+ */
+export function resolveParticipantEffectiveBudgetUsd(params: {
+  orderMaxIndividualBudget: number | null;
+  participantBudgetLimit: number | null;
+  profileFoodBudget: number | null;
+}): number | null {
+  const personal = params.participantBudgetLimit ?? params.profileFoodBudget;
+  if (params.orderMaxIndividualBudget !== null && personal !== null) {
+    return Math.min(params.orderMaxIndividualBudget, personal);
+  }
+  return params.orderMaxIndividualBudget ?? personal ?? null;
+}
+
+function parseOfferMinimumCents(description: string, termsNote: string): number {
+  const combined = `${description} ${termsNote}`;
+  const match = combined.match(/\bover\s*\$(\d+(?:\.\d{1,2})?)/i);
+  if (!match) return 0;
+  return toCents(Number(match[1]));
+}
 
 export function calculateOrderCostBreakdown(params: {
   orderId: string;
@@ -18,13 +55,14 @@ export function calculateOrderCostBreakdown(params: {
   participantSubtotals: number[];
 }): OrderCostBreakdownDto {
   const { orderId, restaurant, fulfillmentType, participantSubtotals } = params;
-  const itemSubtotal = round2(
-    participantSubtotals.reduce((sum, val) => sum + Math.max(0, val), 0)
+  const itemSubtotalCents = participantSubtotals.reduce(
+    (sum, val) => sum + Math.max(0, toCents(val)),
+    0
   );
   const participantCount = participantSubtotals.length;
   const now = new Date().toISOString();
 
-  if (itemSubtotal <= 0) {
+  if (itemSubtotalCents <= 0) {
     return {
       orderId,
       currency: 'USD',
@@ -47,44 +85,51 @@ export function calculateOrderCostBreakdown(params: {
   }
 
   const taxRatePercent = Math.max(0, restaurant.costProfile.taxRatePercent);
-  const estimatedTax = round2(itemSubtotal * (taxRatePercent / 100));
-  const estimatedDeliveryFee =
-    fulfillmentType === 'DELIVERY' ? SHARED_DELIVERY_FEE_USD : 0;
-  const packagingFee = SHARED_PACKAGING_FEE_USD;
+  const estimatedTaxCents = calculatePercentOfCents(itemSubtotalCents, taxRatePercent);
+  const estimatedDeliveryFeeCents =
+    fulfillmentType === 'DELIVERY' ? SHARED_DELIVERY_FEE_CENTS : 0;
+  const packagingFeeCents = SHARED_PACKAGING_FEE_CENTS;
 
-  let discountAmount = 0;
+  let discountCents = 0;
   let appliedOfferTitle: string | null = null;
   let isDemoOffer = false;
 
   for (const offer of restaurant.offers) {
-    let candidate = 0;
-    if (offer.discountPercent !== null && offer.discountPercent > 0) {
-      candidate = round2(itemSubtotal * (offer.discountPercent / 100));
-    } else if (offer.discountFlatAmount !== null && offer.discountFlatAmount > 0) {
-      candidate = round2(offer.discountFlatAmount);
+    const minSubtotalCents = parseOfferMinimumCents(offer.description, offer.termsNote);
+    if (minSubtotalCents > 0 && itemSubtotalCents < minSubtotalCents) {
+      continue;
     }
-    if (candidate > discountAmount) {
-      discountAmount = candidate;
+
+    let candidateCents = 0;
+    if (offer.discountPercent !== null && offer.discountPercent > 0) {
+      candidateCents = calculatePercentOfCents(itemSubtotalCents, offer.discountPercent);
+    } else if (offer.discountFlatAmount !== null && offer.discountFlatAmount > 0) {
+      candidateCents = Math.max(0, toCents(offer.discountFlatAmount));
+    }
+    if (candidateCents > discountCents) {
+      discountCents = candidateCents;
       appliedOfferTitle = offer.title;
       isDemoOffer = offer.isDemoOffer;
     }
   }
-  discountAmount = Math.min(itemSubtotal, discountAmount);
+  discountCents = Math.min(itemSubtotalCents, discountCents);
 
-  const finalEstimatedTotal = round2(
-    Math.max(
-      0,
-      itemSubtotal + estimatedTax + estimatedDeliveryFee + packagingFee - discountAmount
-    )
+  const finalEstimatedTotalCents = Math.max(
+    0,
+    itemSubtotalCents +
+      estimatedTaxCents +
+      estimatedDeliveryFeeCents +
+      packagingFeeCents -
+      discountCents
   );
 
   const assumptions = [
-    `Estimated tax rate: ${taxRatePercent}% applied to group item subtotal.`,
+    `Estimated tax rate: ${taxRatePercent}% applied to group item subtotal (integer-cent rounded).`,
     fulfillmentType === 'DELIVERY'
       ? `Shared delivery fee ($${SHARED_DELIVERY_FEE_USD.toFixed(2)}) applied once per group order, not per participant.`
       : 'Pickup selected: $0.00 delivery fee.',
     `Shared eco-packaging fee ($${SHARED_PACKAGING_FEE_USD.toFixed(2)}) applied once per group order.`,
-    'Payment split and settlement are handled separately in SquadPay (Part 6).'
+    'Payment split and settlement are handled separately in SquadPay.'
   ];
 
   if (appliedOfferTitle) {
@@ -94,15 +139,15 @@ export function calculateOrderCostBreakdown(params: {
   return {
     orderId,
     currency: 'USD',
-    itemSubtotal,
-    estimatedTax,
-    estimatedDeliveryFee,
-    packagingFee,
-    discountAmount,
-    finalEstimatedTotal,
+    itemSubtotal: centsToUsd(itemSubtotalCents),
+    estimatedTax: centsToUsd(estimatedTaxCents),
+    estimatedDeliveryFee: centsToUsd(estimatedDeliveryFeeCents),
+    packagingFee: centsToUsd(packagingFeeCents),
+    discountAmount: centsToUsd(discountCents),
+    finalEstimatedTotal: centsToUsd(finalEstimatedTotalCents),
     participantCount,
     isEstimate: true,
-    isDemoEstimate: restaurant.isDemoData || isDemoOffer,
+    isDemoEstimate: restaurant.isDemoData,
     assumptions,
     updatedAt: now
   };
