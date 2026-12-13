@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type {
   AuthUserDto,
+  CartItemCustomizationSelectionDto,
+  DeliveryTrackingEventDto,
   DiningHandoffStatus,
   DiningPlanDto,
   DiningPlanStatus,
@@ -8,28 +10,41 @@ import type {
   GroupDetailDto,
   GroupInvitationDto,
   GroupMemberDto,
+  GroupOrderDto,
+  GroupOrderStatus,
   GroupPreferenceSummaryDto,
   GroupRole,
   GroupSummaryDto,
   InvitationPreviewDto,
   MemberGroupPreferenceDto,
+  MenuCategoryDto,
+  OrderCartItemDto,
+  OrderFulfillmentType,
+  OrderParticipantSummaryDto,
+  OrderStatusHistoryDto,
   RecommendationEcosystem,
   RecommendationGenerationMode,
   RecommendationSessionDto,
   RestaurantDto,
   RestaurantProviderMetaDto,
   UpdateDiningPlanPayload,
+  UpdateGroupOrderPayload,
   UpdateMemberPreferencePayload,
   VotingOptionDto,
   VotingSessionDto,
   VotingSessionStatus
 } from '@squadchoice/shared';
+import { calculateOrderCostBreakdown } from '../engine/orderCost.js';
 import { AppError } from '../utils/apiResponse.js';
 import {
   deriveDiningVotingState,
   inferDietaryStyleFromProfile,
+  VALID_ORDER_TRANSITIONS,
+  type AddDeliveryTrackingEventInput,
+  type AddOrderCartItemInput,
   type CreateDiningPlanInput,
   type CreateGroupInput,
+  type CreateGroupOrderInput,
   type CreateInvitationInput,
   type CreateRecommendationSessionInput,
   type CreateUserInput,
@@ -39,9 +54,12 @@ import {
   type LinkDiningVotingSessionInput,
   type MembershipRecord,
   type RecordDiningHandoffInput,
+  type RemoveOrderCartItemInput,
   type SaveDiningShortlistInput,
   type StoredUserWithHash,
+  type TransitionGroupOrderStatusInput,
   type UpdateGroupInput,
+  type UpdateOrderCartItemInput,
   type UpdateProfileInput
 } from './types.js';
 
@@ -129,6 +147,41 @@ interface MemoryDiningPlan {
   updatedAt: string;
 }
 
+interface MemoryOrderParticipant {
+  id: string;
+  orderId: string;
+  userId: string;
+  joinedAt: string;
+  budgetLimit: number | null;
+  isReady: boolean;
+  notes: string;
+}
+
+interface MemoryGroupOrder {
+  id: string;
+  groupId: string;
+  createdByUserId: string;
+  restaurantId: string;
+  restaurant: RestaurantDto;
+  title: string;
+  orderDeadline: string;
+  fulfillmentType: OrderFulfillmentType;
+  deliveryAddress: string;
+  maxIndividualBudget: number | null;
+  instructions: string;
+  status: GroupOrderStatus;
+  lockedAt: string | null;
+  placedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  participants: MemoryOrderParticipant[];
+  cartItems: OrderCartItemDto[];
+  statusHistory: OrderStatusHistoryDto[];
+  trackingEvents: DeliveryTrackingEventDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 /**
  * In-memory DataStore intended exclusively for automated Vitest integration tests.
  * Never used in production or development runtime when DATABASE_URL is missing.
@@ -144,6 +197,8 @@ export class InMemoryTestStore implements DataStore {
   private readonly votingSessions = new Map<string, MemoryVotingSession>();
   private readonly restaurantCache = new Map<string, RestaurantDto>();
   private readonly diningPlans = new Map<string, MemoryDiningPlan>();
+  private readonly restaurantMenus = new Map<string, MenuCategoryDto[]>();
+  private readonly groupOrders = new Map<string, MemoryGroupOrder>();
 
   private membershipKey(groupId: string, userId: string): string {
     return `${groupId}:${userId}`;
@@ -1132,5 +1187,567 @@ export class InMemoryTestStore implements DataStore {
     plan.status = 'HANDOFF_INITIATED';
     plan.updatedAt = new Date().toISOString();
     return this.toDiningPlanDto(plan, input.viewerUserId);
+  }
+
+  // ==========================================
+  // Part 5: SquadOrder Menus, Group Orders, Carts, Costs & Tracking
+  // ==========================================
+
+  public async upsertRestaurantMenu(
+    restaurantId: string,
+    categories: MenuCategoryDto[]
+  ): Promise<void> {
+    this.restaurantMenus.set(
+      restaurantId,
+      categories.map((c) => ({ ...c }))
+    );
+  }
+
+  private toGroupOrderDto(order: MemoryGroupOrder): GroupOrderDto {
+    const group = this.groups.get(order.groupId);
+    const participants: OrderParticipantSummaryDto[] = order.participants.map((p) => {
+      const user = this.users.get(p.userId);
+      const membership = this.memberships.get(this.membershipKey(order.groupId, p.userId));
+      const items = order.cartItems
+        .filter((i) => i.participantId === p.id)
+        .map((i) => ({ ...i, customizations: [...i.customizations] }));
+      const individualSubtotal =
+        Math.round(items.reduce((sum, i) => sum + i.lineTotal, 0) * 100) / 100;
+      const effectiveBudget =
+        order.maxIndividualBudget !== null
+          ? order.maxIndividualBudget
+          : p.budgetLimit ?? user?.profile.foodBudget ?? null;
+      const budgetUtilizationPercent =
+        effectiveBudget !== null && effectiveBudget > 0
+          ? Math.round((individualSubtotal / effectiveBudget) * 100)
+          : null;
+
+      return {
+        id: p.id,
+        orderId: order.id,
+        userId: p.userId,
+        fullName: user?.profile.fullName ?? 'Member',
+        avatarUrl: user?.profile.avatarUrl ?? null,
+        role: membership?.role ?? 'MEMBER',
+        joinedAt: p.joinedAt,
+        budgetLimit: effectiveBudget,
+        isReady: p.isReady,
+        notes: p.notes,
+        items,
+        individualSubtotal,
+        budgetUtilizationPercent,
+        isOverBudget: effectiveBudget !== null && individualSubtotal > effectiveBudget
+      };
+    });
+
+    const costBreakdown = calculateOrderCostBreakdown({
+      orderId: order.id,
+      restaurant: order.restaurant,
+      fulfillmentType: order.fulfillmentType,
+      participantSubtotals: participants.map((p) => p.individualSubtotal)
+    });
+
+    const isDeadlinePassed = new Date(order.orderDeadline).getTime() <= Date.now();
+
+    return {
+      id: order.id,
+      groupId: order.groupId,
+      groupName: group?.name ?? 'Squad',
+      createdByUserId: order.createdByUserId,
+      restaurantId: order.restaurantId,
+      restaurant: { ...order.restaurant },
+      title: order.title,
+      orderDeadline: order.orderDeadline,
+      isDeadlinePassed,
+      fulfillmentType: order.fulfillmentType,
+      deliveryAddress: order.deliveryAddress,
+      maxIndividualBudget: order.maxIndividualBudget,
+      instructions: order.instructions,
+      status: order.status,
+      lockedAt: order.lockedAt,
+      placedAt: order.placedAt,
+      completedAt: order.completedAt,
+      cancelledAt: order.cancelledAt,
+      participants,
+      costBreakdown,
+      statusHistory: order.statusHistory.map((h) => ({ ...h })),
+      trackingEvents: order.trackingEvents.map((t) => ({ ...t })),
+      createdAt: order.createdAt,
+      updatedAt: order.updatedAt
+    };
+  }
+
+  public async createGroupOrder(input: CreateGroupOrderInput): Promise<GroupOrderDto> {
+    const now = new Date().toISOString();
+    const orderId = crypto.randomUUID();
+    const creator = this.users.get(input.createdByUserId);
+    const creatorName = creator?.profile.fullName ?? 'Host';
+
+    const statusHistory: OrderStatusHistoryDto[] = [
+      {
+        id: crypto.randomUUID(),
+        orderId,
+        fromStatus: null,
+        toStatus: 'DRAFT',
+        changedByUserId: input.createdByUserId,
+        changedByName: creatorName,
+        reason: 'Group order created',
+        createdAt: now
+      }
+    ];
+
+    if (input.openImmediately) {
+      statusHistory.push({
+        id: crypto.randomUUID(),
+        orderId,
+        fromStatus: 'DRAFT',
+        toStatus: 'OPEN',
+        changedByUserId: input.createdByUserId,
+        changedByName: creatorName,
+        reason: 'Opened immediately for member participation',
+        createdAt: now
+      });
+    }
+
+    const order: MemoryGroupOrder = {
+      id: orderId,
+      groupId: input.groupId,
+      createdByUserId: input.createdByUserId,
+      restaurantId: input.restaurantId,
+      restaurant: { ...input.restaurant },
+      title: input.title,
+      orderDeadline: input.orderDeadline,
+      fulfillmentType: input.fulfillmentType,
+      deliveryAddress: input.deliveryAddress,
+      maxIndividualBudget: input.maxIndividualBudget,
+      instructions: input.instructions,
+      status: input.openImmediately ? 'OPEN' : 'DRAFT',
+      lockedAt: null,
+      placedAt: null,
+      completedAt: null,
+      cancelledAt: null,
+      participants: [
+        {
+          id: crypto.randomUUID(),
+          orderId,
+          userId: input.createdByUserId,
+          joinedAt: now,
+          budgetLimit: input.maxIndividualBudget,
+          isReady: false,
+          notes: ''
+        }
+      ],
+      cartItems: [],
+      statusHistory,
+      trackingEvents: [],
+      createdAt: now,
+      updatedAt: now
+    };
+
+    this.groupOrders.set(orderId, order);
+    return this.toGroupOrderDto(order);
+  }
+
+  public async listGroupOrdersForUser(userId: string): Promise<GroupOrderDto[]> {
+    const userGroupIds = new Set(
+      Array.from(this.memberships.values())
+        .filter((m) => m.userId === userId)
+        .map((m) => m.groupId)
+    );
+    return Array.from(this.groupOrders.values())
+      .filter((o) => userGroupIds.has(o.groupId))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((o) => this.toGroupOrderDto(o));
+  }
+
+  public async listGroupOrdersForGroup(groupId: string): Promise<GroupOrderDto[]> {
+    return Array.from(this.groupOrders.values())
+      .filter((o) => o.groupId === groupId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((o) => this.toGroupOrderDto(o));
+  }
+
+  public async getGroupOrder(orderId: string): Promise<GroupOrderDto | null> {
+    const order = this.groupOrders.get(orderId);
+    return order ? this.toGroupOrderDto(order) : null;
+  }
+
+  public async updateGroupOrder(
+    orderId: string,
+    input: UpdateGroupOrderPayload
+  ): Promise<GroupOrderDto | null> {
+    const order = this.groupOrders.get(orderId);
+    if (!order) return null;
+
+    if (order.status !== 'DRAFT' && order.status !== 'OPEN') {
+      throw new AppError(
+        `Cannot update order details while status is ${order.status}.`,
+        409,
+        'ORDER_NOT_EDITABLE'
+      );
+    }
+
+    if (input.title !== undefined) order.title = input.title;
+    if (input.orderDeadline !== undefined) order.orderDeadline = input.orderDeadline;
+    if (input.fulfillmentType !== undefined) order.fulfillmentType = input.fulfillmentType;
+    if (input.deliveryAddress !== undefined) order.deliveryAddress = input.deliveryAddress;
+    if (input.maxIndividualBudget !== undefined) {
+      order.maxIndividualBudget = input.maxIndividualBudget;
+    }
+    if (input.instructions !== undefined) order.instructions = input.instructions;
+    order.updatedAt = new Date().toISOString();
+
+    return this.toGroupOrderDto(order);
+  }
+
+  public async joinGroupOrder(
+    orderId: string,
+    userId: string,
+    budgetLimit: number | null
+  ): Promise<GroupOrderDto> {
+    const order = this.groupOrders.get(orderId);
+    if (!order) {
+      throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (order.status !== 'OPEN') {
+      throw new AppError(
+        `Cannot join order because its status is ${order.status}.`,
+        409,
+        'ORDER_NOT_OPEN'
+      );
+    }
+
+    if (new Date(order.orderDeadline).getTime() <= Date.now()) {
+      throw new AppError('The ordering deadline has passed.', 409, 'ORDER_DEADLINE_PASSED');
+    }
+
+    if (order.participants.some((p) => p.userId === userId)) {
+      throw new AppError('You are already participating in this group order.', 409, 'ALREADY_PARTICIPATING');
+    }
+
+    order.participants.push({
+      id: crypto.randomUUID(),
+      orderId,
+      userId,
+      joinedAt: new Date().toISOString(),
+      budgetLimit,
+      isReady: false,
+      notes: ''
+    });
+    order.updatedAt = new Date().toISOString();
+    return this.toGroupOrderDto(order);
+  }
+
+  public async transitionGroupOrderStatus(
+    input: TransitionGroupOrderStatusInput
+  ): Promise<GroupOrderDto> {
+    const order = this.groupOrders.get(input.orderId);
+    if (!order) {
+      throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    const allowed = VALID_ORDER_TRANSITIONS[order.status];
+    if (!allowed.includes(input.toStatus)) {
+      throw new AppError(
+        `Cannot transition order from ${order.status} to ${input.toStatus}.`,
+        409,
+        'INVALID_ORDER_TRANSITION'
+      );
+    }
+
+    if (
+      input.toStatus === 'OPEN' &&
+      new Date(order.orderDeadline).getTime() <= Date.now()
+    ) {
+      throw new AppError(
+        'Cannot open an order whose deadline is already in the past.',
+        400,
+        'ORDER_DEADLINE_IN_PAST'
+      );
+    }
+
+    if (input.toStatus === 'PLACED' && order.cartItems.length === 0) {
+      throw new AppError(
+        'Cannot place an order with an empty group cart.',
+        400,
+        'EMPTY_GROUP_CART'
+      );
+    }
+
+    const now = new Date().toISOString();
+    const actor = this.users.get(input.actorUserId);
+    const fromStatus = order.status;
+    order.status = input.toStatus;
+    if (input.toStatus === 'LOCKED') order.lockedAt = now;
+    if (input.toStatus === 'PLACED') order.placedAt = now;
+    if (input.toStatus === 'COMPLETED') order.completedAt = now;
+    if (input.toStatus === 'CANCELLED') order.cancelledAt = now;
+    order.updatedAt = now;
+
+    order.statusHistory.push({
+      id: crypto.randomUUID(),
+      orderId: order.id,
+      fromStatus,
+      toStatus: input.toStatus,
+      changedByUserId: input.actorUserId,
+      changedByName: actor?.profile.fullName ?? 'Host',
+      reason: input.reason,
+      createdAt: now
+    });
+
+    if (input.initialTrackingEvent) {
+      order.trackingEvents.push({
+        id: crypto.randomUUID(),
+        orderId: order.id,
+        stage: input.initialTrackingEvent.stage,
+        title: input.initialTrackingEvent.title,
+        description: input.initialTrackingEvent.description,
+        isDemoTracking: input.initialTrackingEvent.isDemoTracking,
+        providerTrackingRef: input.initialTrackingEvent.providerTrackingRef,
+        occurredAt: now
+      });
+    }
+
+    return this.toGroupOrderDto(order);
+  }
+
+  private assertOrderEditableForCart(order: MemoryGroupOrder): void {
+    if (order.status !== 'OPEN') {
+      throw new AppError(
+        order.status === 'LOCKED'
+          ? 'This group order is locked and no longer accepts cart changes.'
+          : `Cart modifications are only allowed while order is OPEN (current: ${order.status}).`,
+        409,
+        order.status === 'LOCKED' ? 'ORDER_LOCKED' : 'ORDER_NOT_OPEN'
+      );
+    }
+    if (new Date(order.orderDeadline).getTime() <= Date.now()) {
+      throw new AppError(
+        'The ordering deadline has passed; cart modifications are closed.',
+        409,
+        'ORDER_DEADLINE_PASSED'
+      );
+    }
+  }
+
+  public async addOrderCartItem(input: AddOrderCartItemInput): Promise<GroupOrderDto> {
+    const order = this.groupOrders.get(input.orderId);
+    if (!order) {
+      throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    this.assertOrderEditableForCart(order);
+
+    if (!input.menuItem.isAvailable) {
+      throw new AppError(
+        `${input.menuItem.name} is currently unavailable.`,
+        400,
+        'MENU_ITEM_UNAVAILABLE'
+      );
+    }
+
+    const now = new Date().toISOString();
+    let participant = order.participants.find((p) => p.userId === input.userId);
+    if (!participant) {
+      participant = {
+        id: crypto.randomUUID(),
+        orderId: order.id,
+        userId: input.userId,
+        joinedAt: now,
+        budgetLimit: order.maxIndividualBudget,
+        isReady: false,
+        notes: ''
+      };
+      order.participants.push(participant);
+    }
+
+    const customizationTotal =
+      Math.round(input.customizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100;
+    const unitPrice = Math.round(input.menuItem.price * 100) / 100;
+    const lineTotal = Math.round((unitPrice + customizationTotal) * input.quantity * 100) / 100;
+
+    const currentSubtotal = order.cartItems
+      .filter((i) => i.participantId === participant!.id)
+      .reduce((s, i) => s + i.lineTotal, 0);
+
+    if (
+      order.maxIndividualBudget !== null &&
+      currentSubtotal + lineTotal > order.maxIndividualBudget + 0.001
+    ) {
+      throw new AppError(
+        `Adding this item ($${(currentSubtotal + lineTotal).toFixed(2)}) exceeds the order's maximum individual budget ($${order.maxIndividualBudget.toFixed(2)}).`,
+        400,
+        'BUDGET_EXCEEDED'
+      );
+    }
+
+    const user = this.users.get(input.userId);
+    const customizations: CartItemCustomizationSelectionDto[] = input.customizations.map((c) => ({
+      id: crypto.randomUUID(),
+      customizationId: c.id,
+      groupName: c.groupName,
+      optionName: c.optionName,
+      priceDelta: c.priceDelta
+    }));
+
+    order.cartItems.push({
+      id: crypto.randomUUID(),
+      orderId: order.id,
+      participantId: participant.id,
+      userId: input.userId,
+      userName: user?.profile.fullName ?? 'Member',
+      menuItemId: input.menuItem.id,
+      itemName: input.menuItem.name,
+      unitPrice,
+      customizationTotal,
+      lineTotal,
+      quantity: input.quantity,
+      specialInstructions: input.specialInstructions,
+      customizations,
+      createdAt: now,
+      updatedAt: now
+    });
+    order.updatedAt = now;
+
+    return this.toGroupOrderDto(order);
+  }
+
+  public async updateOrderCartItem(input: UpdateOrderCartItemInput): Promise<GroupOrderDto> {
+    const order = this.groupOrders.get(input.orderId);
+    if (!order) {
+      throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    this.assertOrderEditableForCart(order);
+
+    const item = order.cartItems.find((i) => i.id === input.cartItemId);
+    if (!item) {
+      throw new AppError('Cart item not found.', 404, 'CART_ITEM_NOT_FOUND');
+    }
+
+    if (item.userId !== input.actorUserId && !input.isHost) {
+      throw new AppError(
+        'You can only modify your own cart items.',
+        403,
+        'CART_ITEM_FORBIDDEN'
+      );
+    }
+
+    const nextQuantity = input.quantity ?? item.quantity;
+    const nextCustomizations: CartItemCustomizationSelectionDto[] = input.customizations
+      ? input.customizations.map((c) => ({
+          id: crypto.randomUUID(),
+          customizationId: c.id,
+          groupName: c.groupName,
+          optionName: c.optionName,
+          priceDelta: c.priceDelta
+        }))
+      : item.customizations;
+    const nextCustTotal =
+      Math.round(nextCustomizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100;
+    const nextLineTotal =
+      Math.round((item.unitPrice + nextCustTotal) * nextQuantity * 100) / 100;
+
+    const otherSubtotal = order.cartItems
+      .filter((i) => i.participantId === item.participantId && i.id !== item.id)
+      .reduce((s, i) => s + i.lineTotal, 0);
+
+    if (
+      order.maxIndividualBudget !== null &&
+      otherSubtotal + nextLineTotal > order.maxIndividualBudget + 0.001
+    ) {
+      throw new AppError(
+        `Updated total ($${(otherSubtotal + nextLineTotal).toFixed(2)}) exceeds the maximum individual budget ($${order.maxIndividualBudget.toFixed(2)}).`,
+        400,
+        'BUDGET_EXCEEDED'
+      );
+    }
+
+    item.quantity = nextQuantity;
+    item.customizations = nextCustomizations;
+    item.customizationTotal = nextCustTotal;
+    item.lineTotal = nextLineTotal;
+    if (input.specialInstructions !== undefined) {
+      item.specialInstructions = input.specialInstructions;
+    }
+    item.updatedAt = new Date().toISOString();
+    order.updatedAt = item.updatedAt;
+
+    return this.toGroupOrderDto(order);
+  }
+
+  public async removeOrderCartItem(input: RemoveOrderCartItemInput): Promise<GroupOrderDto> {
+    const order = this.groupOrders.get(input.orderId);
+    if (!order) {
+      throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    this.assertOrderEditableForCart(order);
+
+    const idx = order.cartItems.findIndex((i) => i.id === input.cartItemId);
+    if (idx === -1) {
+      throw new AppError('Cart item not found.', 404, 'CART_ITEM_NOT_FOUND');
+    }
+
+    if (order.cartItems[idx].userId !== input.actorUserId && !input.isHost) {
+      throw new AppError(
+        'You can only remove your own cart items.',
+        403,
+        'CART_ITEM_FORBIDDEN'
+      );
+    }
+
+    order.cartItems.splice(idx, 1);
+    order.updatedAt = new Date().toISOString();
+    return this.toGroupOrderDto(order);
+  }
+
+  public async addDeliveryTrackingEvent(
+    input: AddDeliveryTrackingEventInput
+  ): Promise<GroupOrderDto> {
+    const order = this.groupOrders.get(input.orderId);
+    if (!order) {
+      throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (order.status !== 'PLACED' && order.status !== 'COMPLETED') {
+      throw new AppError(
+        'Delivery tracking events can only be added after the order is PLACED.',
+        409,
+        'ORDER_NOT_PLACED'
+      );
+    }
+
+    const now = new Date().toISOString();
+    order.trackingEvents.push({
+      id: crypto.randomUUID(),
+      orderId: order.id,
+      stage: input.stage,
+      title: input.title,
+      description: input.description,
+      isDemoTracking: input.isDemoTracking,
+      providerTrackingRef: input.providerTrackingRef,
+      occurredAt: now
+    });
+
+    if (input.markOrderCompleted && order.status === 'PLACED') {
+      const actor = this.users.get(input.actorUserId);
+      order.status = 'COMPLETED';
+      order.completedAt = now;
+      order.statusHistory.push({
+        id: crypto.randomUUID(),
+        orderId: order.id,
+        fromStatus: 'PLACED',
+        toStatus: 'COMPLETED',
+        changedByUserId: input.actorUserId,
+        changedByName: actor?.profile.fullName ?? 'Host',
+        reason: 'Delivery completed',
+        createdAt: now
+      });
+    }
+
+    order.updatedAt = now;
+    return this.toGroupOrderDto(order);
   }
 }

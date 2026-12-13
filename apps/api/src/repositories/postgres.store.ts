@@ -1,6 +1,9 @@
 import type pg from 'pg';
 import type {
   AuthUserDto,
+  CartItemCustomizationSelectionDto,
+  DeliveryTrackingEventDto,
+  DeliveryTrackingStage,
   DietaryStyle,
   DiningCostEstimateDto,
   DiningHandoffStatus,
@@ -10,11 +13,19 @@ import type {
   GroupDetailDto,
   GroupInvitationDto,
   GroupMemberDto,
+  GroupOrderDto,
+  GroupOrderStatus,
   GroupPreferenceSummaryDto,
   GroupRole,
   GroupSummaryDto,
   InvitationPreviewDto,
   MemberGroupPreferenceDto,
+  MenuCategoryDto,
+  OrderCartItemDto,
+  OrderCostBreakdownDto,
+  OrderFulfillmentType,
+  OrderParticipantSummaryDto,
+  OrderStatusHistoryDto,
   RecommendationEcosystem,
   RecommendationGenerationMode,
   RecommendationItemDto,
@@ -22,18 +33,24 @@ import type {
   RestaurantDto,
   RestaurantProviderMetaDto,
   UpdateDiningPlanPayload,
+  UpdateGroupOrderPayload,
   UpdateMemberPreferencePayload,
   UserProfileDto,
   VotingOptionDto,
   VotingSessionDto,
   VotingSessionStatus
 } from '@squadchoice/shared';
+import { calculateOrderCostBreakdown } from '../engine/orderCost.js';
 import { AppError } from '../utils/apiResponse.js';
 import {
   deriveDiningVotingState,
   inferDietaryStyleFromProfile,
+  VALID_ORDER_TRANSITIONS,
+  type AddDeliveryTrackingEventInput,
+  type AddOrderCartItemInput,
   type CreateDiningPlanInput,
   type CreateGroupInput,
+  type CreateGroupOrderInput,
   type CreateInvitationInput,
   type CreateRecommendationSessionInput,
   type CreateUserInput,
@@ -43,9 +60,12 @@ import {
   type LinkDiningVotingSessionInput,
   type MembershipRecord,
   type RecordDiningHandoffInput,
+  type RemoveOrderCartItemInput,
   type SaveDiningShortlistInput,
   type StoredUserWithHash,
+  type TransitionGroupOrderStatusInput,
   type UpdateGroupInput,
+  type UpdateOrderCartItemInput,
   type UpdateProfileInput
 } from './types.js';
 
@@ -2327,5 +2347,1329 @@ export class PostgresDataStore implements DataStore {
     if ((res.rowCount ?? 0) === 0) return null;
 
     return this.getDiningPlan(input.groupId, input.planId, input.viewerUserId);
+  }
+
+  // ==========================================
+  // Part 5: SquadOrder Menus, Group Orders, Carts, Costs & Tracking
+  // ==========================================
+
+  public async upsertRestaurantMenu(
+    restaurantId: string,
+    categories: MenuCategoryDto[]
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const cat of categories) {
+        await client.query(
+          `
+          INSERT INTO restaurant_menu_categories (id, restaurant_id, name, description, sort_order)
+          VALUES ($1, $2, $3, $4, $5)
+          ON CONFLICT (id)
+          DO UPDATE SET
+            restaurant_id = EXCLUDED.restaurant_id,
+            name = EXCLUDED.name,
+            description = EXCLUDED.description,
+            sort_order = EXCLUDED.sort_order
+          `,
+          [cat.id, restaurantId, cat.name, cat.description, cat.sortOrder]
+        );
+
+        for (const item of cat.items) {
+          await client.query(
+            `
+            INSERT INTO restaurant_menu_items (
+              id, restaurant_id, category_id, name, description, price, image_url,
+              is_vegetarian, is_vegan, dietary_labels, allergens, is_available, is_demo_data, sort_order
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            ON CONFLICT (id)
+            DO UPDATE SET
+              name = EXCLUDED.name,
+              description = EXCLUDED.description,
+              price = EXCLUDED.price,
+              image_url = EXCLUDED.image_url,
+              is_vegetarian = EXCLUDED.is_vegetarian,
+              is_vegan = EXCLUDED.is_vegan,
+              dietary_labels = EXCLUDED.dietary_labels,
+              allergens = EXCLUDED.allergens,
+              is_available = EXCLUDED.is_available,
+              is_demo_data = EXCLUDED.is_demo_data,
+              sort_order = EXCLUDED.sort_order
+            `,
+            [
+              item.id,
+              restaurantId,
+              cat.id,
+              item.name,
+              item.description,
+              item.price,
+              item.imageUrl,
+              item.isVegetarian,
+              item.isVegan,
+              item.dietaryLabels,
+              item.allergens,
+              item.isAvailable,
+              item.isDemoData,
+              item.sortOrder
+            ]
+          );
+
+          for (const cust of item.customizations) {
+            await client.query(
+              `
+              INSERT INTO menu_item_customizations (
+                id, menu_item_id, group_name, option_name, price_delta,
+                is_required, max_selections, is_available
+              )
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+              ON CONFLICT (id)
+              DO UPDATE SET
+                group_name = EXCLUDED.group_name,
+                option_name = EXCLUDED.option_name,
+                price_delta = EXCLUDED.price_delta,
+                is_required = EXCLUDED.is_required,
+                max_selections = EXCLUDED.max_selections,
+                is_available = EXCLUDED.is_available
+              `,
+              [
+                cust.id,
+                item.id,
+                cust.groupName,
+                cust.optionName,
+                cust.priceDelta,
+                cust.isRequired,
+                cust.maxSelections,
+                cust.isAvailable
+              ]
+            );
+          }
+        }
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async recomputeAndSaveOrderCostTx(
+    client: pg.PoolClient,
+    orderId: string,
+    restaurant: RestaurantDto,
+    fulfillmentType: OrderFulfillmentType
+  ): Promise<OrderCostBreakdownDto> {
+    const partTotalsRes = await client.query<{
+      participant_id: string;
+      subtotal: string | number;
+    }>(
+      `
+      SELECT
+        op.id AS participant_id,
+        COALESCE(SUM((oci.unit_price + oci.customization_total) * oci.quantity), 0) AS subtotal
+      FROM order_participants op
+      LEFT JOIN order_cart_items oci ON oci.participant_id = op.id
+      WHERE op.order_id = $1
+      GROUP BY op.id
+      `,
+      [orderId]
+    );
+
+    const participantSubtotals = partTotalsRes.rows.map((r) => Number(r.subtotal));
+    const breakdown = calculateOrderCostBreakdown({
+      orderId,
+      restaurant,
+      fulfillmentType,
+      participantSubtotals
+    });
+
+    await client.query(
+      `
+      INSERT INTO order_cost_breakdowns (
+        order_id, currency, item_subtotal, estimated_tax, estimated_delivery_fee,
+        packaging_fee, discount_amount, final_estimated_total, participant_count,
+        is_estimate, is_demo_estimate, assumptions, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
+      ON CONFLICT (order_id)
+      DO UPDATE SET
+        item_subtotal = EXCLUDED.item_subtotal,
+        estimated_tax = EXCLUDED.estimated_tax,
+        estimated_delivery_fee = EXCLUDED.estimated_delivery_fee,
+        packaging_fee = EXCLUDED.packaging_fee,
+        discount_amount = EXCLUDED.discount_amount,
+        final_estimated_total = EXCLUDED.final_estimated_total,
+        participant_count = EXCLUDED.participant_count,
+        is_estimate = EXCLUDED.is_estimate,
+        is_demo_estimate = EXCLUDED.is_demo_estimate,
+        assumptions = EXCLUDED.assumptions,
+        updated_at = now()
+      `,
+      [
+        orderId,
+        breakdown.currency,
+        breakdown.itemSubtotal,
+        breakdown.estimatedTax,
+        breakdown.estimatedDeliveryFee,
+        breakdown.packagingFee,
+        breakdown.discountAmount,
+        breakdown.finalEstimatedTotal,
+        breakdown.participantCount,
+        breakdown.isEstimate,
+        breakdown.isDemoEstimate,
+        breakdown.assumptions
+      ]
+    );
+
+    return breakdown;
+  }
+
+  private async hydrateGroupOrders(
+    rows: Array<{
+      id: string;
+      group_id: string;
+      group_name: string;
+      created_by_user_id: string;
+      restaurant_id: string;
+      restaurant_snapshot: RestaurantDto;
+      title: string;
+      order_deadline: Date | string;
+      fulfillment_type: OrderFulfillmentType;
+      delivery_address: string;
+      max_individual_budget: string | number | null;
+      instructions: string;
+      status: GroupOrderStatus;
+      locked_at: Date | string | null;
+      placed_at: Date | string | null;
+      completed_at: Date | string | null;
+      cancelled_at: Date | string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>
+  ): Promise<GroupOrderDto[]> {
+    if (rows.length === 0) return [];
+    const orderIds = rows.map((r) => r.id);
+
+    const participantsRes = await this.pool.query<{
+      id: string;
+      order_id: string;
+      user_id: string;
+      joined_at: Date | string;
+      budget_limit: string | number | null;
+      is_ready: boolean;
+      notes: string;
+      full_name: string;
+      avatar_url: string | null;
+      food_budget: string | number | null;
+      group_role: GroupRole | null;
+    }>(
+      `
+      SELECT
+        op.id, op.order_id, op.user_id, op.joined_at, op.budget_limit, op.is_ready, op.notes,
+        p.full_name, p.avatar_url, p.food_budget,
+        gm.role AS group_role
+      FROM order_participants op
+      INNER JOIN user_profiles p ON p.user_id = op.user_id
+      INNER JOIN group_orders go ON go.id = op.order_id
+      LEFT JOIN group_memberships gm ON gm.group_id = go.group_id AND gm.user_id = op.user_id
+      WHERE op.order_id = ANY($1::uuid[])
+      ORDER BY op.joined_at ASC
+      `,
+      [orderIds]
+    );
+
+    const cartItemsRes = await this.pool.query<{
+      id: string;
+      order_id: string;
+      participant_id: string;
+      user_id: string;
+      full_name: string;
+      menu_item_id: string;
+      item_name: string;
+      unit_price: string | number;
+      customization_total: string | number;
+      quantity: number;
+      special_instructions: string;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `
+      SELECT
+        oci.*, p.full_name
+      FROM order_cart_items oci
+      INNER JOIN user_profiles p ON p.user_id = oci.user_id
+      WHERE oci.order_id = ANY($1::uuid[])
+      ORDER BY oci.created_at ASC
+      `,
+      [orderIds]
+    );
+
+    const cartItemIds = cartItemsRes.rows.map((c) => c.id);
+    const custMap = new Map<string, CartItemCustomizationSelectionDto[]>();
+    if (cartItemIds.length > 0) {
+      const custRes = await this.pool.query<{
+        id: string;
+        cart_item_id: string;
+        customization_id: string;
+        group_name: string;
+        option_name: string;
+        price_delta: string | number;
+      }>(
+        'SELECT * FROM order_cart_item_customizations WHERE cart_item_id = ANY($1::uuid[])',
+        [cartItemIds]
+      );
+      for (const c of custRes.rows) {
+        const list = custMap.get(c.cart_item_id) ?? [];
+        list.push({
+          id: c.id,
+          customizationId: c.customization_id,
+          groupName: c.group_name,
+          optionName: c.option_name,
+          priceDelta: Number(c.price_delta)
+        });
+        custMap.set(c.cart_item_id, list);
+      }
+    }
+
+    const costRes = await this.pool.query<{
+      order_id: string;
+      currency: 'USD';
+      item_subtotal: string | number;
+      estimated_tax: string | number;
+      estimated_delivery_fee: string | number;
+      packaging_fee: string | number;
+      discount_amount: string | number;
+      final_estimated_total: string | number;
+      participant_count: number;
+      is_estimate: boolean;
+      is_demo_estimate: boolean;
+      assumptions: string[];
+      updated_at: Date | string;
+    }>(
+      'SELECT * FROM order_cost_breakdowns WHERE order_id = ANY($1::uuid[])',
+      [orderIds]
+    );
+    const costMap = new Map<string, OrderCostBreakdownDto>();
+    for (const row of costRes.rows) {
+      costMap.set(row.order_id, {
+        orderId: row.order_id,
+        currency: row.currency,
+        itemSubtotal: Number(row.item_subtotal),
+        estimatedTax: Number(row.estimated_tax),
+        estimatedDeliveryFee: Number(row.estimated_delivery_fee),
+        packagingFee: Number(row.packaging_fee),
+        discountAmount: Number(row.discount_amount),
+        finalEstimatedTotal: Number(row.final_estimated_total),
+        participantCount: row.participant_count,
+        isEstimate: true,
+        isDemoEstimate: row.is_demo_estimate,
+        assumptions: row.assumptions ?? [],
+        updatedAt: toIso(row.updated_at)
+      });
+    }
+
+    const historyRes = await this.pool.query<{
+      id: string;
+      order_id: string;
+      from_status: GroupOrderStatus | null;
+      to_status: GroupOrderStatus;
+      changed_by_user_id: string;
+      changed_by_name: string;
+      reason: string;
+      created_at: Date | string;
+    }>(
+      `
+      SELECT osh.*, p.full_name AS changed_by_name
+      FROM order_status_history osh
+      INNER JOIN user_profiles p ON p.user_id = osh.changed_by_user_id
+      WHERE osh.order_id = ANY($1::uuid[])
+      ORDER BY osh.created_at ASC
+      `,
+      [orderIds]
+    );
+    const historyMap = new Map<string, OrderStatusHistoryDto[]>();
+    for (const h of historyRes.rows) {
+      const list = historyMap.get(h.order_id) ?? [];
+      list.push({
+        id: h.id,
+        orderId: h.order_id,
+        fromStatus: h.from_status,
+        toStatus: h.to_status,
+        changedByUserId: h.changed_by_user_id,
+        changedByName: h.changed_by_name,
+        reason: h.reason,
+        createdAt: toIso(h.created_at)
+      });
+      historyMap.set(h.order_id, list);
+    }
+
+    const trackingRes = await this.pool.query<{
+      id: string;
+      order_id: string;
+      stage: DeliveryTrackingStage;
+      title: string;
+      description: string;
+      is_demo_tracking: boolean;
+      provider_tracking_ref: string | null;
+      occurred_at: Date | string;
+    }>(
+      `
+      SELECT *
+      FROM delivery_tracking_events
+      WHERE order_id = ANY($1::uuid[])
+      ORDER BY occurred_at ASC
+      `,
+      [orderIds]
+    );
+    const trackingMap = new Map<string, DeliveryTrackingEventDto[]>();
+    for (const t of trackingRes.rows) {
+      const list = trackingMap.get(t.order_id) ?? [];
+      list.push({
+        id: t.id,
+        orderId: t.order_id,
+        stage: t.stage,
+        title: t.title,
+        description: t.description,
+        isDemoTracking: t.is_demo_tracking,
+        providerTrackingRef: t.provider_tracking_ref,
+        occurredAt: toIso(t.occurred_at)
+      });
+      trackingMap.set(t.order_id, list);
+    }
+
+    const itemsByParticipant = new Map<string, OrderCartItemDto[]>();
+    for (const ci of cartItemsRes.rows) {
+      const unitPrice = Number(ci.unit_price);
+      const customizationTotal = Number(ci.customization_total);
+      const lineTotal = Math.round((unitPrice + customizationTotal) * ci.quantity * 100) / 100;
+      const list = itemsByParticipant.get(ci.participant_id) ?? [];
+      list.push({
+        id: ci.id,
+        orderId: ci.order_id,
+        participantId: ci.participant_id,
+        userId: ci.user_id,
+        userName: ci.full_name,
+        menuItemId: ci.menu_item_id,
+        itemName: ci.item_name,
+        unitPrice,
+        customizationTotal,
+        lineTotal,
+        quantity: ci.quantity,
+        specialInstructions: ci.special_instructions,
+        customizations: custMap.get(ci.id) ?? [],
+        createdAt: toIso(ci.created_at),
+        updatedAt: toIso(ci.updated_at)
+      });
+      itemsByParticipant.set(ci.participant_id, list);
+    }
+
+    const participantsByOrder = new Map<string, OrderParticipantSummaryDto[]>();
+    for (const p of participantsRes.rows) {
+      const items = itemsByParticipant.get(p.id) ?? [];
+      const individualSubtotal =
+        Math.round(items.reduce((sum, i) => sum + i.lineTotal, 0) * 100) / 100;
+      const orderRow = rows.find((r) => r.id === p.order_id);
+      const orderMax = toNumberOrNull(orderRow?.max_individual_budget ?? null);
+      const effectiveBudget =
+        orderMax !== null
+          ? orderMax
+          : toNumberOrNull(p.budget_limit) ?? toNumberOrNull(p.food_budget);
+      const budgetUtilizationPercent =
+        effectiveBudget !== null && effectiveBudget > 0
+          ? Math.round((individualSubtotal / effectiveBudget) * 100)
+          : null;
+
+      const list = participantsByOrder.get(p.order_id) ?? [];
+      list.push({
+        id: p.id,
+        orderId: p.order_id,
+        userId: p.user_id,
+        fullName: p.full_name,
+        avatarUrl: p.avatar_url,
+        role: p.group_role ?? 'MEMBER',
+        joinedAt: toIso(p.joined_at),
+        budgetLimit: effectiveBudget,
+        isReady: p.is_ready,
+        notes: p.notes,
+        items,
+        individualSubtotal,
+        budgetUtilizationPercent,
+        isOverBudget: effectiveBudget !== null && individualSubtotal > effectiveBudget
+      });
+      participantsByOrder.set(p.order_id, list);
+    }
+
+    return rows.map((row) => {
+      const participants = participantsByOrder.get(row.id) ?? [];
+      const costBreakdown =
+        costMap.get(row.id) ??
+        calculateOrderCostBreakdown({
+          orderId: row.id,
+          restaurant: row.restaurant_snapshot,
+          fulfillmentType: row.fulfillment_type,
+          participantSubtotals: participants.map((p) => p.individualSubtotal)
+        });
+      const deadlineIso = toIso(row.order_deadline);
+
+      return {
+        id: row.id,
+        groupId: row.group_id,
+        groupName: row.group_name,
+        createdByUserId: row.created_by_user_id,
+        restaurantId: row.restaurant_id,
+        restaurant: row.restaurant_snapshot,
+        title: row.title,
+        orderDeadline: deadlineIso,
+        isDeadlinePassed: new Date(deadlineIso).getTime() <= Date.now(),
+        fulfillmentType: row.fulfillment_type,
+        deliveryAddress: row.delivery_address,
+        maxIndividualBudget: toNumberOrNull(row.max_individual_budget),
+        instructions: row.instructions,
+        status: row.status,
+        lockedAt: row.locked_at ? toIso(row.locked_at) : null,
+        placedAt: row.placed_at ? toIso(row.placed_at) : null,
+        completedAt: row.completed_at ? toIso(row.completed_at) : null,
+        cancelledAt: row.cancelled_at ? toIso(row.cancelled_at) : null,
+        participants,
+        costBreakdown,
+        statusHistory: historyMap.get(row.id) ?? [],
+        trackingEvents: trackingMap.get(row.id) ?? [],
+        createdAt: toIso(row.created_at),
+        updatedAt: toIso(row.updated_at)
+      };
+    });
+  }
+
+  public async createGroupOrder(input: CreateGroupOrderInput): Promise<GroupOrderDto> {
+    const client = await this.pool.connect();
+    let orderId = '';
+    try {
+      await client.query('BEGIN');
+
+      const initialStatus: GroupOrderStatus = input.openImmediately ? 'OPEN' : 'DRAFT';
+      const orderRes = await client.query<{ id: string }>(
+        `
+        INSERT INTO group_orders (
+          group_id, created_by_user_id, restaurant_id, restaurant_snapshot, title,
+          order_deadline, fulfillment_type, delivery_address, max_individual_budget,
+          instructions, status
+        )
+        VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11)
+        RETURNING id
+        `,
+        [
+          input.groupId,
+          input.createdByUserId,
+          input.restaurantId,
+          JSON.stringify(input.restaurant),
+          input.title,
+          input.orderDeadline,
+          input.fulfillmentType,
+          input.deliveryAddress,
+          input.maxIndividualBudget,
+          input.instructions,
+          initialStatus
+        ]
+      );
+      orderId = orderRes.rows[0].id;
+
+      await client.query(
+        `
+        INSERT INTO order_participants (order_id, user_id, budget_limit)
+        VALUES ($1, $2, $3)
+        `,
+        [orderId, input.createdByUserId, input.maxIndividualBudget]
+      );
+
+      await client.query(
+        `
+        INSERT INTO order_status_history (order_id, from_status, to_status, changed_by_user_id, reason)
+        VALUES ($1, NULL, 'DRAFT', $2, 'Group order created')
+        `,
+        [orderId, input.createdByUserId]
+      );
+
+      if (input.openImmediately) {
+        await client.query(
+          `
+          INSERT INTO order_status_history (order_id, from_status, to_status, changed_by_user_id, reason)
+          VALUES ($1, 'DRAFT', 'OPEN', $2, 'Opened immediately for member participation')
+          `,
+          [orderId, input.createdByUserId]
+        );
+      }
+
+      await this.recomputeAndSaveOrderCostTx(
+        client,
+        orderId,
+        input.restaurant,
+        input.fulfillmentType
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const created = await this.getGroupOrder(orderId);
+    if (!created) {
+      throw new AppError('Failed to load created group order.', 500, 'ORDER_LOAD_FAILED');
+    }
+    return created;
+  }
+
+  public async listGroupOrdersForUser(userId: string): Promise<GroupOrderDto[]> {
+    const res = await this.pool.query(
+      `
+      SELECT go.*, g.name AS group_name
+      FROM group_orders go
+      INNER JOIN groups g ON g.id = go.group_id
+      INNER JOIN group_memberships gm ON gm.group_id = go.group_id AND gm.user_id = $1
+      ORDER BY go.created_at DESC
+      LIMIT 40
+      `,
+      [userId]
+    );
+    return this.hydrateGroupOrders(res.rows);
+  }
+
+  public async listGroupOrdersForGroup(groupId: string): Promise<GroupOrderDto[]> {
+    const res = await this.pool.query(
+      `
+      SELECT go.*, g.name AS group_name
+      FROM group_orders go
+      INNER JOIN groups g ON g.id = go.group_id
+      WHERE go.group_id = $1
+      ORDER BY go.created_at DESC
+      LIMIT 40
+      `,
+      [groupId]
+    );
+    return this.hydrateGroupOrders(res.rows);
+  }
+
+  public async getGroupOrder(orderId: string): Promise<GroupOrderDto | null> {
+    const res = await this.pool.query(
+      `
+      SELECT go.*, g.name AS group_name
+      FROM group_orders go
+      INNER JOIN groups g ON g.id = go.group_id
+      WHERE go.id = $1
+      LIMIT 1
+      `,
+      [orderId]
+    );
+    if (res.rows.length === 0) return null;
+    const hydrated = await this.hydrateGroupOrders(res.rows);
+    return hydrated[0] ?? null;
+  }
+
+  public async updateGroupOrder(
+    orderId: string,
+    input: UpdateGroupOrderPayload
+  ): Promise<GroupOrderDto | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const existingRes = await client.query<{
+        status: GroupOrderStatus;
+        restaurant_snapshot: RestaurantDto;
+        fulfillment_type: OrderFulfillmentType;
+      }>(
+        `
+        SELECT status, restaurant_snapshot, fulfillment_type
+        FROM group_orders
+        WHERE id = $1
+        FOR UPDATE
+        `,
+        [orderId]
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      if (existing.status !== 'DRAFT' && existing.status !== 'OPEN') {
+        throw new AppError(
+          `Cannot update order details while status is ${existing.status}.`,
+          409,
+          'ORDER_NOT_EDITABLE'
+        );
+      }
+
+      const fields: string[] = [];
+      const values: unknown[] = [orderId];
+      let idx = 2;
+      if (input.title !== undefined) {
+        fields.push(`title = $${idx++}`);
+        values.push(input.title);
+      }
+      if (input.orderDeadline !== undefined) {
+        fields.push(`order_deadline = $${idx++}`);
+        values.push(input.orderDeadline);
+      }
+      if (input.fulfillmentType !== undefined) {
+        fields.push(`fulfillment_type = $${idx++}`);
+        values.push(input.fulfillmentType);
+      }
+      if (input.deliveryAddress !== undefined) {
+        fields.push(`delivery_address = $${idx++}`);
+        values.push(input.deliveryAddress);
+      }
+      if (input.maxIndividualBudget !== undefined) {
+        fields.push(`max_individual_budget = $${idx++}`);
+        values.push(input.maxIndividualBudget);
+      }
+      if (input.instructions !== undefined) {
+        fields.push(`instructions = $${idx++}`);
+        values.push(input.instructions);
+      }
+
+      if (fields.length > 0) {
+        fields.push('updated_at = now()');
+        await client.query(
+          `UPDATE group_orders SET ${fields.join(', ')} WHERE id = $1`,
+          values
+        );
+      }
+
+      await this.recomputeAndSaveOrderCostTx(
+        client,
+        orderId,
+        existing.restaurant_snapshot,
+        input.fulfillmentType ?? existing.fulfillment_type
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return this.getGroupOrder(orderId);
+  }
+
+  public async joinGroupOrder(
+    orderId: string,
+    userId: string,
+    budgetLimit: number | null
+  ): Promise<GroupOrderDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const orderRes = await client.query<{
+        status: GroupOrderStatus;
+        order_deadline: Date;
+      }>(
+        'SELECT status, order_deadline FROM group_orders WHERE id = $1 FOR UPDATE',
+        [orderId]
+      );
+      const order = orderRes.rows[0];
+      if (!order) {
+        throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+      }
+      if (order.status !== 'OPEN') {
+        throw new AppError(
+          `Cannot join order because its status is ${order.status}.`,
+          409,
+          'ORDER_NOT_OPEN'
+        );
+      }
+      if (order.order_deadline.getTime() <= Date.now()) {
+        throw new AppError('The ordering deadline has passed.', 409, 'ORDER_DEADLINE_PASSED');
+      }
+
+      await client.query(
+        `
+        INSERT INTO order_participants (order_id, user_id, budget_limit)
+        VALUES ($1, $2, $3)
+        `,
+        [orderId, userId, budgetLimit]
+      );
+
+      await client.query('UPDATE group_orders SET updated_at = now() WHERE id = $1', [orderId]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const pgCode = (error as { code?: string }).code;
+      if (pgCode === '23505') {
+        throw new AppError(
+          'You are already participating in this group order.',
+          409,
+          'ALREADY_PARTICIPATING'
+        );
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getGroupOrder(orderId);
+    if (!updated) throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    return updated;
+  }
+
+  public async transitionGroupOrderStatus(
+    input: TransitionGroupOrderStatusInput
+  ): Promise<GroupOrderDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const orderRes = await client.query<{
+        status: GroupOrderStatus;
+        order_deadline: Date;
+      }>(
+        'SELECT status, order_deadline FROM group_orders WHERE id = $1 FOR UPDATE',
+        [input.orderId]
+      );
+      const order = orderRes.rows[0];
+      if (!order) {
+        throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+      }
+
+      const allowed = VALID_ORDER_TRANSITIONS[order.status];
+      if (!allowed.includes(input.toStatus)) {
+        throw new AppError(
+          `Cannot transition order from ${order.status} to ${input.toStatus}.`,
+          409,
+          'INVALID_ORDER_TRANSITION'
+        );
+      }
+
+      if (input.toStatus === 'OPEN' && order.order_deadline.getTime() <= Date.now()) {
+        throw new AppError(
+          'Cannot open an order whose deadline is already in the past.',
+          400,
+          'ORDER_DEADLINE_IN_PAST'
+        );
+      }
+
+      if (input.toStatus === 'PLACED') {
+        const cartCountRes = await client.query<{ cnt: string }>(
+          'SELECT count(*)::text AS cnt FROM order_cart_items WHERE order_id = $1',
+          [input.orderId]
+        );
+        if (Number(cartCountRes.rows[0]?.cnt ?? 0) === 0) {
+          throw new AppError(
+            'Cannot place an order with an empty group cart.',
+            400,
+            'EMPTY_GROUP_CART'
+          );
+        }
+      }
+
+      const timestampCol =
+        input.toStatus === 'LOCKED'
+          ? ', locked_at = now()'
+          : input.toStatus === 'PLACED'
+            ? ', placed_at = now()'
+            : input.toStatus === 'COMPLETED'
+              ? ', completed_at = now()'
+              : input.toStatus === 'CANCELLED'
+                ? ', cancelled_at = now()'
+                : '';
+
+      await client.query(
+        `
+        UPDATE group_orders
+        SET status = $2, updated_at = now()${timestampCol}
+        WHERE id = $1
+        `,
+        [input.orderId, input.toStatus]
+      );
+
+      await client.query(
+        `
+        INSERT INTO order_status_history (
+          order_id, from_status, to_status, changed_by_user_id, reason
+        )
+        VALUES ($1, $2, $3, $4, $5)
+        `,
+        [input.orderId, order.status, input.toStatus, input.actorUserId, input.reason]
+      );
+
+      if (input.initialTrackingEvent) {
+        await client.query(
+          `
+          INSERT INTO delivery_tracking_events (
+            order_id, stage, title, description, is_demo_tracking, provider_tracking_ref
+          )
+          VALUES ($1, $2, $3, $4, $5, $6)
+          `,
+          [
+            input.orderId,
+            input.initialTrackingEvent.stage,
+            input.initialTrackingEvent.title,
+            input.initialTrackingEvent.description,
+            input.initialTrackingEvent.isDemoTracking,
+            input.initialTrackingEvent.providerTrackingRef
+          ]
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getGroupOrder(input.orderId);
+    if (!updated) throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    return updated;
+  }
+
+  public async addOrderCartItem(input: AddOrderCartItemInput): Promise<GroupOrderDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const orderRes = await client.query<{
+        status: GroupOrderStatus;
+        order_deadline: Date;
+        max_individual_budget: string | number | null;
+        restaurant_snapshot: RestaurantDto;
+        fulfillment_type: OrderFulfillmentType;
+      }>(
+        `
+        SELECT status, order_deadline, max_individual_budget, restaurant_snapshot, fulfillment_type
+        FROM group_orders
+        WHERE id = $1
+        FOR UPDATE
+        `,
+        [input.orderId]
+      );
+      const order = orderRes.rows[0];
+      if (!order) {
+        throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+      }
+
+      if (order.status !== 'OPEN') {
+        throw new AppError(
+          order.status === 'LOCKED'
+            ? 'This group order is locked and no longer accepts cart changes.'
+            : `Cart modifications are only allowed while order is OPEN (current: ${order.status}).`,
+          409,
+          order.status === 'LOCKED' ? 'ORDER_LOCKED' : 'ORDER_NOT_OPEN'
+        );
+      }
+      if (order.order_deadline.getTime() <= Date.now()) {
+        throw new AppError(
+          'The ordering deadline has passed; cart modifications are closed.',
+          409,
+          'ORDER_DEADLINE_PASSED'
+        );
+      }
+      if (!input.menuItem.isAvailable) {
+        throw new AppError(
+          `${input.menuItem.name} is currently unavailable.`,
+          400,
+          'MENU_ITEM_UNAVAILABLE'
+        );
+      }
+
+      const orderMaxBudget = toNumberOrNull(order.max_individual_budget);
+
+      const partRes = await client.query<{ id: string }>(
+        `
+        INSERT INTO order_participants (order_id, user_id, budget_limit)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (order_id, user_id)
+        DO UPDATE SET order_id = EXCLUDED.order_id
+        RETURNING id
+        `,
+        [input.orderId, input.userId, orderMaxBudget]
+      );
+      const participantId = partRes.rows[0].id;
+
+      const unitPrice = Math.round(input.menuItem.price * 100) / 100;
+      const customizationTotal =
+        Math.round(input.customizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100;
+      const newLineTotal =
+        Math.round((unitPrice + customizationTotal) * input.quantity * 100) / 100;
+
+      const subtotalRes = await client.query<{ subtotal: string | number }>(
+        `
+        SELECT COALESCE(SUM((unit_price + customization_total) * quantity), 0) AS subtotal
+        FROM order_cart_items
+        WHERE participant_id = $1
+        `,
+        [participantId]
+      );
+      const existingSubtotal = Number(subtotalRes.rows[0]?.subtotal ?? 0);
+
+      if (orderMaxBudget !== null && existingSubtotal + newLineTotal > orderMaxBudget + 0.001) {
+        throw new AppError(
+          `Adding this item ($${(existingSubtotal + newLineTotal).toFixed(2)}) exceeds the order's maximum individual budget ($${orderMaxBudget.toFixed(2)}).`,
+          400,
+          'BUDGET_EXCEEDED'
+        );
+      }
+
+      const itemRes = await client.query<{ id: string }>(
+        `
+        INSERT INTO order_cart_items (
+          order_id, participant_id, user_id, menu_item_id, item_name,
+          unit_price, customization_total, quantity, special_instructions
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        RETURNING id
+        `,
+        [
+          input.orderId,
+          participantId,
+          input.userId,
+          input.menuItem.id,
+          input.menuItem.name,
+          unitPrice,
+          customizationTotal,
+          input.quantity,
+          input.specialInstructions
+        ]
+      );
+      const cartItemId = itemRes.rows[0].id;
+
+      for (const cust of input.customizations) {
+        await client.query(
+          `
+          INSERT INTO order_cart_item_customizations (
+            cart_item_id, customization_id, group_name, option_name, price_delta
+          )
+          VALUES ($1, $2, $3, $4, $5)
+          `,
+          [cartItemId, cust.id, cust.groupName, cust.optionName, cust.priceDelta]
+        );
+      }
+
+      await client.query('UPDATE group_orders SET updated_at = now() WHERE id = $1', [
+        input.orderId
+      ]);
+      await this.recomputeAndSaveOrderCostTx(
+        client,
+        input.orderId,
+        order.restaurant_snapshot,
+        order.fulfillment_type
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getGroupOrder(input.orderId);
+    if (!updated) throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    return updated;
+  }
+
+  public async updateOrderCartItem(input: UpdateOrderCartItemInput): Promise<GroupOrderDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const orderRes = await client.query<{
+        status: GroupOrderStatus;
+        order_deadline: Date;
+        max_individual_budget: string | number | null;
+        restaurant_snapshot: RestaurantDto;
+        fulfillment_type: OrderFulfillmentType;
+      }>(
+        `
+        SELECT status, order_deadline, max_individual_budget, restaurant_snapshot, fulfillment_type
+        FROM group_orders
+        WHERE id = $1
+        FOR UPDATE
+        `,
+        [input.orderId]
+      );
+      const order = orderRes.rows[0];
+      if (!order) {
+        throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+      }
+      if (order.status !== 'OPEN') {
+        throw new AppError(
+          order.status === 'LOCKED'
+            ? 'This group order is locked and no longer accepts cart changes.'
+            : `Cart modifications are only allowed while order is OPEN (current: ${order.status}).`,
+          409,
+          order.status === 'LOCKED' ? 'ORDER_LOCKED' : 'ORDER_NOT_OPEN'
+        );
+      }
+      if (order.order_deadline.getTime() <= Date.now()) {
+        throw new AppError(
+          'The ordering deadline has passed; cart modifications are closed.',
+          409,
+          'ORDER_DEADLINE_PASSED'
+        );
+      }
+
+      const itemRes = await client.query<{
+        id: string;
+        participant_id: string;
+        user_id: string;
+        unit_price: string | number;
+        customization_total: string | number;
+        quantity: number;
+      }>(
+        `
+        SELECT id, participant_id, user_id, unit_price, customization_total, quantity
+        FROM order_cart_items
+        WHERE id = $1 AND order_id = $2
+        FOR UPDATE
+        `,
+        [input.cartItemId, input.orderId]
+      );
+      const item = itemRes.rows[0];
+      if (!item) {
+        throw new AppError('Cart item not found.', 404, 'CART_ITEM_NOT_FOUND');
+      }
+      if (item.user_id !== input.actorUserId && !input.isHost) {
+        throw new AppError('You can only modify your own cart items.', 403, 'CART_ITEM_FORBIDDEN');
+      }
+
+      const nextQty = input.quantity ?? item.quantity;
+      const nextCustTotal = input.customizations
+        ? Math.round(input.customizations.reduce((s, c) => s + c.priceDelta, 0) * 100) / 100
+        : Number(item.customization_total);
+      const unitPrice = Number(item.unit_price);
+      const nextLineTotal = Math.round((unitPrice + nextCustTotal) * nextQty * 100) / 100;
+
+      const otherRes = await client.query<{ subtotal: string | number }>(
+        `
+        SELECT COALESCE(SUM((unit_price + customization_total) * quantity), 0) AS subtotal
+        FROM order_cart_items
+        WHERE participant_id = $1 AND id <> $2
+        `,
+        [item.participant_id, item.id]
+      );
+      const otherSubtotal = Number(otherRes.rows[0]?.subtotal ?? 0);
+      const orderMaxBudget = toNumberOrNull(order.max_individual_budget);
+
+      if (orderMaxBudget !== null && otherSubtotal + nextLineTotal > orderMaxBudget + 0.001) {
+        throw new AppError(
+          `Updated total ($${(otherSubtotal + nextLineTotal).toFixed(2)}) exceeds the maximum individual budget ($${orderMaxBudget.toFixed(2)}).`,
+          400,
+          'BUDGET_EXCEEDED'
+        );
+      }
+
+      await client.query(
+        `
+        UPDATE order_cart_items
+        SET
+          quantity = $2,
+          customization_total = $3,
+          special_instructions = COALESCE($4, special_instructions),
+          updated_at = now()
+        WHERE id = $1
+        `,
+        [item.id, nextQty, nextCustTotal, input.specialInstructions ?? null]
+      );
+
+      if (input.customizations) {
+        await client.query(
+          'DELETE FROM order_cart_item_customizations WHERE cart_item_id = $1',
+          [item.id]
+        );
+        for (const cust of input.customizations) {
+          await client.query(
+            `
+            INSERT INTO order_cart_item_customizations (
+              cart_item_id, customization_id, group_name, option_name, price_delta
+            )
+            VALUES ($1, $2, $3, $4, $5)
+            `,
+            [item.id, cust.id, cust.groupName, cust.optionName, cust.priceDelta]
+          );
+        }
+      }
+
+      await client.query('UPDATE group_orders SET updated_at = now() WHERE id = $1', [
+        input.orderId
+      ]);
+      await this.recomputeAndSaveOrderCostTx(
+        client,
+        input.orderId,
+        order.restaurant_snapshot,
+        order.fulfillment_type
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getGroupOrder(input.orderId);
+    if (!updated) throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    return updated;
+  }
+
+  public async removeOrderCartItem(input: RemoveOrderCartItemInput): Promise<GroupOrderDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const orderRes = await client.query<{
+        status: GroupOrderStatus;
+        order_deadline: Date;
+        restaurant_snapshot: RestaurantDto;
+        fulfillment_type: OrderFulfillmentType;
+      }>(
+        `
+        SELECT status, order_deadline, restaurant_snapshot, fulfillment_type
+        FROM group_orders
+        WHERE id = $1
+        FOR UPDATE
+        `,
+        [input.orderId]
+      );
+      const order = orderRes.rows[0];
+      if (!order) {
+        throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+      }
+      if (order.status !== 'OPEN') {
+        throw new AppError(
+          order.status === 'LOCKED'
+            ? 'This group order is locked and no longer accepts cart changes.'
+            : `Cart modifications are only allowed while order is OPEN (current: ${order.status}).`,
+          409,
+          order.status === 'LOCKED' ? 'ORDER_LOCKED' : 'ORDER_NOT_OPEN'
+        );
+      }
+      if (order.order_deadline.getTime() <= Date.now()) {
+        throw new AppError(
+          'The ordering deadline has passed; cart modifications are closed.',
+          409,
+          'ORDER_DEADLINE_PASSED'
+        );
+      }
+
+      const itemRes = await client.query<{ id: string; user_id: string }>(
+        'SELECT id, user_id FROM order_cart_items WHERE id = $1 AND order_id = $2',
+        [input.cartItemId, input.orderId]
+      );
+      const item = itemRes.rows[0];
+      if (!item) {
+        throw new AppError('Cart item not found.', 404, 'CART_ITEM_NOT_FOUND');
+      }
+      if (item.user_id !== input.actorUserId && !input.isHost) {
+        throw new AppError('You can only remove your own cart items.', 403, 'CART_ITEM_FORBIDDEN');
+      }
+
+      await client.query('DELETE FROM order_cart_items WHERE id = $1', [item.id]);
+      await client.query('UPDATE group_orders SET updated_at = now() WHERE id = $1', [
+        input.orderId
+      ]);
+      await this.recomputeAndSaveOrderCostTx(
+        client,
+        input.orderId,
+        order.restaurant_snapshot,
+        order.fulfillment_type
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getGroupOrder(input.orderId);
+    if (!updated) throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    return updated;
+  }
+
+  public async addDeliveryTrackingEvent(
+    input: AddDeliveryTrackingEventInput
+  ): Promise<GroupOrderDto> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const orderRes = await client.query<{ status: GroupOrderStatus }>(
+        'SELECT status FROM group_orders WHERE id = $1 FOR UPDATE',
+        [input.orderId]
+      );
+      const order = orderRes.rows[0];
+      if (!order) {
+        throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+      }
+      if (order.status !== 'PLACED' && order.status !== 'COMPLETED') {
+        throw new AppError(
+          'Delivery tracking events can only be added after the order is PLACED.',
+          409,
+          'ORDER_NOT_PLACED'
+        );
+      }
+
+      await client.query(
+        `
+        INSERT INTO delivery_tracking_events (
+          order_id, stage, title, description, is_demo_tracking, provider_tracking_ref
+        )
+        VALUES ($1, $2, $3, $4, $5, $6)
+        `,
+        [
+          input.orderId,
+          input.stage,
+          input.title,
+          input.description,
+          input.isDemoTracking,
+          input.providerTrackingRef
+        ]
+      );
+
+      if (input.markOrderCompleted && order.status === 'PLACED') {
+        await client.query(
+          `
+          UPDATE group_orders
+          SET status = 'COMPLETED', completed_at = now(), updated_at = now()
+          WHERE id = $1
+          `,
+          [input.orderId]
+        );
+        await client.query(
+          `
+          INSERT INTO order_status_history (
+            order_id, from_status, to_status, changed_by_user_id, reason
+          )
+          VALUES ($1, 'PLACED', 'COMPLETED', $2, 'Delivery completed')
+          `,
+          [input.orderId, input.actorUserId]
+        );
+      } else {
+        await client.query('UPDATE group_orders SET updated_at = now() WHERE id = $1', [
+          input.orderId
+        ]);
+      }
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    const updated = await this.getGroupOrder(input.orderId);
+    if (!updated) throw new AppError('Group order not found.', 404, 'ORDER_NOT_FOUND');
+    return updated;
   }
 }

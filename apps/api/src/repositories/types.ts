@@ -1,6 +1,7 @@
 import type {
   AuthUserDto,
   CreateVotingOptionInput,
+  DeliveryTrackingStage,
   DietaryStyle,
   DiningCostEstimateDto,
   DiningHandoffStatus,
@@ -10,11 +11,17 @@ import type {
   DiningVotingOutcome,
   GroupDetailDto,
   GroupInvitationDto,
+  GroupOrderDto,
+  GroupOrderStatus,
   GroupPreferenceSummaryDto,
   GroupRole,
   GroupSummaryDto,
   InvitationPreviewDto,
   MemberGroupPreferenceDto,
+  MenuCategoryDto,
+  MenuItemCustomizationDto,
+  MenuItemDto,
+  OrderFulfillmentType,
   RecommendationEcosystem,
   RecommendationGenerationMode,
   RecommendationItemDto,
@@ -22,6 +29,7 @@ import type {
   RestaurantDto,
   RestaurantProviderMetaDto,
   UpdateDiningPlanPayload,
+  UpdateGroupOrderPayload,
   UpdateMemberPreferencePayload,
   UserProfileDto,
   VotingSessionDto
@@ -175,6 +183,71 @@ export interface RecordDiningHandoffInput {
   viewerUserId: string;
 }
 
+export interface CreateGroupOrderInput {
+  groupId: string;
+  createdByUserId: string;
+  restaurantId: string;
+  restaurant: RestaurantDto;
+  title: string;
+  orderDeadline: string;
+  fulfillmentType: OrderFulfillmentType;
+  deliveryAddress: string;
+  maxIndividualBudget: number | null;
+  instructions: string;
+  openImmediately: boolean;
+}
+
+export interface TransitionGroupOrderStatusInput {
+  orderId: string;
+  toStatus: GroupOrderStatus;
+  actorUserId: string;
+  reason: string;
+  initialTrackingEvent?: {
+    stage: DeliveryTrackingStage;
+    title: string;
+    description: string;
+    isDemoTracking: boolean;
+    providerTrackingRef: string | null;
+  };
+}
+
+export interface AddOrderCartItemInput {
+  orderId: string;
+  userId: string;
+  menuItem: MenuItemDto;
+  customizations: MenuItemCustomizationDto[];
+  quantity: number;
+  specialInstructions: string;
+}
+
+export interface UpdateOrderCartItemInput {
+  orderId: string;
+  cartItemId: string;
+  actorUserId: string;
+  isHost: boolean;
+  quantity?: number;
+  customizations?: MenuItemCustomizationDto[];
+  specialInstructions?: string;
+}
+
+export interface RemoveOrderCartItemInput {
+  orderId: string;
+  cartItemId: string;
+  actorUserId: string;
+  isHost: boolean;
+}
+
+export interface AddDeliveryTrackingEventInput {
+  orderId: string;
+  stage: DeliveryTrackingStage;
+  title: string;
+  description: string;
+  isDemoTracking: boolean;
+  providerTrackingRef: string | null;
+  markOrderCompleted?: boolean;
+  actorUserId: string;
+}
+
 export interface DataStore {
   findUserByEmail(email: string): Promise<StoredUserWithHash | null>;
   findUserById(userId: string): Promise<AuthUserDto | null>;
@@ -266,7 +339,30 @@ export interface DataStore {
     viewerUserId: string
   ): Promise<DiningPlanDto | null>;
   recordDiningPlanHandoff(input: RecordDiningHandoffInput): Promise<DiningPlanDto | null>;
+
+  // Part 5: SquadOrder Menus, Group Orders, Carts, Costs & Tracking
+  upsertRestaurantMenu(restaurantId: string, categories: MenuCategoryDto[]): Promise<void>;
+  createGroupOrder(input: CreateGroupOrderInput): Promise<GroupOrderDto>;
+  listGroupOrdersForUser(userId: string): Promise<GroupOrderDto[]>;
+  listGroupOrdersForGroup(groupId: string): Promise<GroupOrderDto[]>;
+  getGroupOrder(orderId: string): Promise<GroupOrderDto | null>;
+  updateGroupOrder(orderId: string, input: UpdateGroupOrderPayload): Promise<GroupOrderDto | null>;
+  joinGroupOrder(orderId: string, userId: string, budgetLimit: number | null): Promise<GroupOrderDto>;
+  transitionGroupOrderStatus(input: TransitionGroupOrderStatusInput): Promise<GroupOrderDto>;
+  addOrderCartItem(input: AddOrderCartItemInput): Promise<GroupOrderDto>;
+  updateOrderCartItem(input: UpdateOrderCartItemInput): Promise<GroupOrderDto>;
+  removeOrderCartItem(input: RemoveOrderCartItemInput): Promise<GroupOrderDto>;
+  addDeliveryTrackingEvent(input: AddDeliveryTrackingEventInput): Promise<GroupOrderDto>;
 }
+
+export const VALID_ORDER_TRANSITIONS: Record<GroupOrderStatus, readonly GroupOrderStatus[]> = {
+  DRAFT: ['OPEN', 'CANCELLED'],
+  OPEN: ['LOCKED', 'CANCELLED'],
+  LOCKED: ['PLACED', 'CANCELLED'],
+  PLACED: ['COMPLETED'],
+  COMPLETED: [],
+  CANCELLED: []
+};
 
 export function deriveDiningVotingState(params: {
   shortlist: DiningShortlistItemDto[];
