@@ -9,8 +9,8 @@ metaRouter.get('/', (req, res) => {
     product: PRODUCT_IDENTITY,
     modules: SQUAD_MODULES,
     phase: {
-      part: 4,
-      label: 'SquadDine Restaurant Discovery & Group Dining Workflow',
+      part: 5,
+      label: 'SquadOrder Group Food Ordering, Shared Carts & Delivery Tracking',
       implementedCapabilities: [
         'Frontend & backend TypeScript workspace foundation',
         'Client-side routing & reusable design system',
@@ -21,10 +21,10 @@ metaRouter.get('/', (req, res) => {
         'Fairness-aware recommendation scoring with AI & deterministic fallback',
         'Reusable single-choice group voting sessions with live results',
         'SquadDine dining plan creation, restaurant discovery & modular provider interface',
-        'SquadAI restaurant shortlist, cost estimation & external reservation handoff'
+        'SquadAI restaurant shortlist, cost estimation & external reservation handoff',
+        'SquadOrder group order lifecycle, menu discovery, shared carts, cost breakdown & tracking'
       ],
       upcomingCapabilities: [
-        'SquadOrder group cart workflows',
         'SquadPay payment orchestration'
       ]
     }

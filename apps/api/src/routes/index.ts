@@ -6,9 +6,11 @@ import { resolveDataStore, type DataStore } from '../repositories/index.js';
 import { AiProviderService } from '../services/aiProvider.service.js';
 import { AuthService } from '../services/auth.service.js';
 import { GroupService } from '../services/group.service.js';
+import { OrderMenuService } from '../services/orderMenu.service.js';
 import { RestaurantDiscoveryService } from '../services/restaurantDiscovery.service.js';
 import { SquadAiService } from '../services/squadai.service.js';
 import { SquadDineService } from '../services/squadDine.service.js';
+import { SquadOrderService } from '../services/squadOrder.service.js';
 import { UserService } from '../services/user.service.js';
 import { VotingService } from '../services/voting.service.js';
 import { sendSuccess } from '../utils/apiResponse.js';
@@ -18,6 +20,11 @@ import { createGroupsRouter } from './groups.routes.js';
 import { healthRouter } from './health.routes.js';
 import { createInvitationsRouter } from './invitations.routes.js';
 import { metaRouter } from './meta.routes.js';
+import {
+  createGroupOrdersRouter,
+  createOrderCatalogRouter,
+  createOrdersRouter
+} from './order.routes.js';
 import { createSquadAiRouter } from './squadai.routes.js';
 import { createUsersRouter } from './users.routes.js';
 import { createVotingRouter } from './voting.routes.js';
@@ -51,6 +58,14 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
     discoveryService,
     aiProvider
   );
+  const orderMenuService = new OrderMenuService(getStore, discoveryService);
+  const squadOrderService = new SquadOrderService(
+    getStore,
+    squadAiService,
+    discoveryService,
+    orderMenuService,
+    aiProvider
+  );
 
   router.get('/', (req, res) => {
     sendSuccess(req, res, {
@@ -63,7 +78,9 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
         users: '/users',
         groups: '/groups',
         invitations: '/invitations',
-        dine: '/dine'
+        dine: '/dine',
+        order: '/order',
+        orders: '/orders'
       }
     });
   });
@@ -73,11 +90,14 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
   router.use('/auth', createAuthRouter(authService, requireAuth));
   router.use('/users', createUsersRouter(userService, requireAuth));
   router.use('/dine', createPublicDineRouter(discoveryService, squadDineService, requireAuth));
+  router.use('/order', createOrderCatalogRouter(discoveryService, orderMenuService));
+  router.use('/orders', createOrdersRouter(squadOrderService, requireAuth));
 
   const groupsRouter = createGroupsRouter(groupService, requireAuth);
   groupsRouter.use('/:groupId', createSquadAiRouter(squadAiService, requireAuth));
   groupsRouter.use('/:groupId/voting', createVotingRouter(votingService, requireAuth));
   groupsRouter.use('/:groupId/dine', createGroupDineRouter(squadDineService, requireAuth));
+  groupsRouter.use('/:groupId/orders', createGroupOrdersRouter(squadOrderService, requireAuth));
   router.use('/groups', groupsRouter);
 
   router.use('/invitations', createInvitationsRouter(groupService, requireAuth));
