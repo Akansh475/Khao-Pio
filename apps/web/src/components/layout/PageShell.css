@@ -3,13 +3,14 @@
     display: flex;
     flex-direction: column;
     min-block-size: 100dvh;
+    inline-size: 100%;
+    max-inline-size: 100%;
+    overflow-x: clip;
+    background-color: var(--bg-canvas);
   }
 
   .sc-shell__main {
     flex: 1;
-  }
-
-  .sc-shell__main:focus {
-    outline: none;
+    min-inline-size: 0;
   }
 }

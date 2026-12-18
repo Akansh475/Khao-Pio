@@ -28,7 +28,8 @@ import {
   Badge,
   Button,
   Card,
-  Container
+  Container,
+  LoadingSkeleton
 } from '../components/ui';
 import './SquadAiDashboardPage.css';
 
@@ -164,9 +165,7 @@ export function SquadAiDashboardPage() {
     return (
       <section className="sc-ai-page">
         <Container>
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Analyzing squad preferences…</p>
-          </Card>
+          <LoadingSkeleton cards={3} label="Analyzing squad preferences" />
         </Container>
       </section>
     );
@@ -220,10 +219,10 @@ export function SquadAiDashboardPage() {
         <Card elevated className="sc-ai-hero">
           <div className="sc-ai-hero__head">
             <div>
-              <Badge tone="sage">SquadAI • Shared Decision Engine</Badge>
+              <Badge tone="cobalt">SquadAI • Shared Decision Engine</Badge>
               <h1
                 id="squadai-title"
-                style={{ fontSize: 'var(--text-h2)', marginBlockStart: 'var(--space-2)' }}
+                style={{ fontSize: 'var(--text-2xl)', marginBlockStart: 'var(--space-2)' }}
               >
                 {summary.groupName} Compatibility &amp; Recommendations
               </h1>

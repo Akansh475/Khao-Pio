@@ -24,7 +24,9 @@ import {
   Button,
   Card,
   Container,
-  FormField
+  EmptyState,
+  FormField,
+  LoadingSkeleton
 } from '../components/ui';
 import './GroupsPage.css';
 
@@ -150,11 +152,11 @@ export function GroupsPage() {
       <Container>
         <div className="sc-groups-header">
           <div>
-            <Badge tone="coral">Squads &amp; Invitations</Badge>
-            <h1 id="groups-title" style={{ fontSize: 'var(--text-h2)', marginBlockStart: 'var(--space-2)' }}>
+            <Badge tone="cobalt">Squads &amp; Invitations</Badge>
+            <h1 id="groups-title" className="sc-groups-title">
               Your dining groups
             </h1>
-            <p style={{ color: 'var(--text-secondary)', marginBlockStart: 'var(--space-1)' }}>
+            <p className="sc-groups-lead">
               Create a new squad as host or join an existing table using an invitation code.
             </p>
           </div>
@@ -266,28 +268,27 @@ export function GroupsPage() {
         ) : null}
 
         {loading ? (
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Loading your groups…</p>
-          </Card>
+          <LoadingSkeleton cards={2} label="Loading your groups" />
         ) : loadError && groups.length === 0 ? null : groups.length === 0 ? (
-          <Card className="sc-empty-state">
-            <Users size={28} aria-hidden="true" style={{ color: 'var(--text-muted)' }} />
-            <h3>No groups yet</h3>
-            <p style={{ color: 'var(--text-secondary)', maxInlineSize: '42ch' }}>
-              Create your first group above to generate an invitation link, or enter a code from a
-              friend.
-            </p>
-          </Card>
+          <EmptyState
+            icon={<Users size={22} />}
+            title="No groups yet"
+            description="Create your first group above to generate an invitation link, or enter a code from a friend."
+          />
         ) : (
           <div className="sc-groups-list">
             {groups.map((group) => {
               const isActive = activeGroupId === group.id;
               return (
-                <Card key={group.id} interactive className="sc-group-card">
+                <Card
+                  key={group.id}
+                  interactive
+                  className={`sc-group-card ${isActive ? 'sc-group-card--active' : ''}`.trim()}
+                >
                   <div className="sc-group-card__top">
                     <div className="sc-group-card__head">
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
-                        <Badge tone={group.role === 'HOST' ? 'coral' : 'cobalt'}>
+                        <Badge tone={group.role === 'HOST' ? 'cobalt' : 'neutral'}>
                           {group.role}
                         </Badge>
                         {isActive ? <Badge tone="sage">Active Squad</Badge> : null}

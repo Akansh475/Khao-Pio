@@ -21,7 +21,8 @@ import {
   Button,
   Card,
   Container,
-  FormField
+  FormField,
+  LoadingSkeleton
 } from '../components/ui';
 import './GroupVotingPage.css';
 
@@ -181,9 +182,7 @@ export function GroupVotingPage() {
     return (
       <section className="sc-voting-page">
         <Container narrow>
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Loading group voting sessions…</p>
-          </Card>
+          <LoadingSkeleton cards={2} label="Loading group voting sessions" />
         </Container>
       </section>
     );
@@ -232,7 +231,7 @@ export function GroupVotingPage() {
 
         <div className="sc-voting-header">
           <Badge tone="cobalt">Group Voting Infrastructure</Badge>
-          <h1 id="voting-title" style={{ fontSize: 'var(--text-h2)' }}>
+          <h1 id="voting-title" style={{ fontSize: 'var(--text-2xl)' }}>
             {group.name} Voting Sessions
           </h1>
           <p style={{ color: 'var(--text-secondary)', maxInlineSize: '58ch' }}>
@@ -245,7 +244,7 @@ export function GroupVotingPage() {
           {isHost ? (
             <Card elevated style={{ gap: 'var(--space-4)' }}>
               <div>
-                <Badge tone="coral">Host Controls</Badge>
+                <Badge tone="cobalt">Host Controls</Badge>
                 <h2 style={{ marginBlockStart: 'var(--space-2)' }}>Create Voting Session</h2>
               </div>
 

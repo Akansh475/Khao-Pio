@@ -1,6 +1,6 @@
 @layer components {
   .sc-profile-page {
-    padding-block: clamp(2rem, 5vw, 4rem);
+    padding-block: clamp(1.75rem, 4vw, 3rem);
   }
 
   .sc-profile-header {
@@ -9,13 +9,16 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
-    margin-block-end: var(--space-8);
+    padding-block-end: var(--space-5);
+    margin-block-end: var(--space-6);
+    border-block-end: 1px solid var(--border-subtle);
   }
 
   .sc-profile-summary {
     display: flex;
     align-items: center;
     gap: var(--space-4);
+    min-inline-size: 0;
   }
 
   .sc-profile-form {
@@ -35,6 +38,19 @@
     grid-template-columns: 1fr;
   }
 
+  .sc-profile-swatch-label {
+    display: block;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    margin-block-end: var(--space-2);
+  }
+
+  .sc-profile-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-3);
+  }
+
   .sc-avatar-picker {
     display: flex;
     flex-wrap: wrap;
@@ -46,11 +62,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    inline-size: 2.25rem;
-    block-size: 2.25rem;
+    inline-size: 2.35rem;
+    block-size: 2.35rem;
     border-radius: var(--radius-pill);
     border: 2px solid transparent;
     color: var(--sc-white);
+    cursor: pointer;
     transition: transform var(--transition-fast);
   }
 

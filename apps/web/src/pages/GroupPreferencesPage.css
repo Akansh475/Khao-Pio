@@ -68,7 +68,7 @@
 
   .sc-diet-radio-option:has(:checked) {
     border-color: var(--accent-primary);
-    background-color: var(--accent-coral-bg);
+    background-color: var(--accent-primary-bg);
   }
 
   .sc-diet-radio-option input[type='radio'] {

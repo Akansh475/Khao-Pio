@@ -200,14 +200,7 @@ export function ProfilePage() {
             </div>
 
             <div>
-              <span
-                style={{
-                  display: 'block',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
-                  marginBlockEnd: 'var(--space-2)'
-                }}
-              >
+              <span className="sc-profile-swatch-label">
                 Avatar color badge
               </span>
               <div className="sc-avatar-picker">
@@ -265,7 +258,7 @@ export function ProfilePage() {
             />
           </Card>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)' }}>
+          <div className="sc-profile-actions">
             <Button type="submit" variant="primary" size="lg" disabled={saving}>
               <Save size={18} aria-hidden="true" />
               {saving ? 'Saving profile…' : 'Save changes'}

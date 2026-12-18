@@ -58,7 +58,7 @@ export function Footer() {
 
         <div className="sc-footer__bottom">
           <span>© {new Date().getFullYear()} {PRODUCT_IDENTITY.name}. Built from scratch.</span>
-          <span>Part 2 • Authentication, Profiles &amp; Group Management</span>
+          <span>Collaborative dining, shared ordering &amp; transparent bill splits</span>
         </div>
       </Container>
     </footer>

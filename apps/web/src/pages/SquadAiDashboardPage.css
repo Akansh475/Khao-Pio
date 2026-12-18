@@ -96,7 +96,7 @@
   .sc-ai-two-col {
     display: grid;
     gap: var(--space-6);
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     margin-block-end: var(--space-8);
   }
 
@@ -198,7 +198,7 @@
   .sc-rec-explain-grid {
     display: grid;
     gap: var(--space-4);
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sc-rec-explain-list {

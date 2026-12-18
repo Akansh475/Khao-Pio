@@ -76,7 +76,7 @@ export function LandingPage() {
         <Container>
           <div className="sc-hero__grid">
             <div className="sc-hero__copy">
-              <Badge tone="coral">Part 2 • Auth, Profiles &amp; Squads</Badge>
+              <Badge tone="cobalt">Collaborative Food Workspace</Badge>
               <h1 id="hero-title">{PRODUCT_IDENTITY.tagline}</h1>
               <p className="sc-hero__lead">{PRODUCT_IDENTITY.description}</p>
               <div className="sc-hero__actions">
@@ -138,7 +138,9 @@ export function LandingPage() {
                     <span className={`sc-pillar-card__icon sc-pillar-card__icon--${mod.accent}`}>
                       <ModuleIcon moduleId={mod.id} size={22} />
                     </span>
-                    <Badge tone={mod.accent}>{mod.stage === 'foundation' ? 'Scaffolded' : 'Planned'}</Badge>
+                    <Badge tone={mod.accent === 'coral' ? 'cobalt' : mod.accent}>
+                      {mod.stage === 'foundation' ? 'Active Module' : 'Planned'}
+                    </Badge>
                   </div>
 
                   <div>
@@ -192,15 +194,15 @@ export function LandingPage() {
       <section id="architecture" className="sc-section sc-section--tinted" aria-labelledby="arch-heading">
         <Container>
           <SectionHeader
-            eyebrow="Part 1 Foundation"
+            eyebrow="Platform Architecture"
             title="Modular full-stack architecture ready to scale"
-            description="Frontend routing, layered design tokens, Express API structure, environment validation, and PostgreSQL configuration are wired and verified."
+            description="Frontend routing, layered design tokens, Express API structure, environment validation, and PostgreSQL persistence are wired and verified."
             headingId="arch-heading"
           />
 
           <div className="sc-arch-grid">
             <Card elevated>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+              <div className="sc-arch-card__title">
                 <Layers size={20} aria-hidden="true" />
                 <h3>Workspace Architecture</h3>
               </div>
@@ -225,8 +227,8 @@ export function LandingPage() {
             </Card>
 
             <Card elevated>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+              <div className="sc-arch-card__head">
+                <div className="sc-arch-card__title">
                   <Server size={20} aria-hidden="true" />
                   <h3>API Health Probe</h3>
                 </div>

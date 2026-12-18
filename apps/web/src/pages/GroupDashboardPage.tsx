@@ -40,8 +40,10 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   Container,
-  FormField
+  FormField,
+  LoadingSkeleton
 } from '../components/ui';
 import './GroupDashboardPage.css';
 
@@ -369,9 +371,7 @@ export function GroupDashboardPage() {
     return (
       <section className="sc-dashboard">
         <Container>
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Loading group dashboard…</p>
-          </Card>
+          <LoadingSkeleton cards={3} label="Loading group dashboard" />
         </Container>
       </section>
     );
@@ -899,37 +899,15 @@ export function GroupDashboardPage() {
                     {savingSettings ? 'Saving…' : 'Save Settings'}
                   </Button>
 
-                  {!confirmDisband ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setConfirmDisband(true)}
-                    >
-                      <Trash2 size={15} aria-hidden="true" />
-                      Disband Group
-                    </Button>
-                  ) : (
-                    <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setConfirmDisband(false)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        disabled={busyAction === 'disband'}
-                        onClick={handleDisbandGroup}
-                      >
-                        Confirm Disband
-                      </Button>
-                    </div>
-                  )}
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setConfirmDisband(true)}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                    Disband Group
+                  </Button>
                 </div>
               </form>
             </Card>
@@ -1045,48 +1023,51 @@ export function GroupDashboardPage() {
 
                 {canRemove ? (
                   <div style={{ paddingBlockStart: 'var(--space-2)', borderBlockStart: '1px solid var(--border-subtle)' }}>
-                    {confirmRemoveUserId === member.userId ? (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                          Remove {member.profile.fullName}?
-                        </span>
-                        <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setConfirmRemoveUserId(null)}
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            disabled={busyAction === `remove-${member.userId}`}
-                            onClick={() => handleRemoveMember(member.userId)}
-                          >
-                            Confirm
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setConfirmRemoveUserId(member.userId)}
-                      >
-                        <UserMinus size={14} aria-hidden="true" />
-                        Remove member
-                      </Button>
-                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setConfirmRemoveUserId(member.userId)}
+                    >
+                      <UserMinus size={14} aria-hidden="true" />
+                      Remove member
+                    </Button>
                   </div>
                 ) : null}
               </Card>
             );
           })}
         </div>
+
+        <ConfirmDialog
+          open={confirmDisband}
+          title="Disband this group?"
+          description={`All invitations, member preferences, and group records for "${group.name}" will be removed permanently.`}
+          confirmLabel="Disband Group"
+          tone="danger"
+          busy={busyAction === 'disband'}
+          onCancel={() => setConfirmDisband(false)}
+          onConfirm={() => void handleDisbandGroup()}
+        />
+
+        <ConfirmDialog
+          open={Boolean(confirmRemoveUserId)}
+          title="Remove squad member?"
+          description={
+            confirmRemoveUserId
+              ? `Remove ${group.members.find((m) => m.userId === confirmRemoveUserId)?.profile.fullName ?? 'this member'} from ${group.name}? They can rejoin later if invited.`
+              : ''
+          }
+          confirmLabel="Remove Member"
+          tone="danger"
+          busy={Boolean(confirmRemoveUserId && busyAction === `remove-${confirmRemoveUserId}`)}
+          onCancel={() => setConfirmRemoveUserId(null)}
+          onConfirm={() => {
+            if (confirmRemoveUserId) {
+              void handleRemoveMember(confirmRemoveUserId);
+            }
+          }}
+        />
       </Container>
     </section>
   );

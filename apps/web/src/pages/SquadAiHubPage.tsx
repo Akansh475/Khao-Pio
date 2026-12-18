@@ -90,7 +90,7 @@ export function SquadAiHubPage() {
                   </label>
                   <select
                     id={selectId}
-                    className="sc-dine-select"
+                    className="sc-select"
                     value={activeGroupId ?? selectedGroup.id}
                     onChange={(e) => setActiveGroupId(e.target.value)}
                   >

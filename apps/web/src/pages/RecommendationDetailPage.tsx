@@ -4,7 +4,7 @@ import { useParams } from 'react-router-dom';
 import type { RecommendationSessionDto } from '@squadchoice/shared';
 import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
-import { AlertBanner, Badge, Button, Card, Container } from '../components/ui';
+import { AlertBanner, Badge, Button, Card, Container, LoadingSkeleton } from '../components/ui';
 
 export function RecommendationDetailPage() {
   const { groupId, sessionId } = useParams<{ groupId: string; sessionId: string }>();
@@ -46,9 +46,7 @@ export function RecommendationDetailPage() {
     return (
       <section style={{ paddingBlock: 'var(--space-12)' }}>
         <Container narrow>
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Loading recommendation report…</p>
-          </Card>
+          <LoadingSkeleton lines={4} label="Loading recommendation report" />
         </Container>
       </section>
     );

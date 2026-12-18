@@ -72,7 +72,7 @@ export function LoginPage() {
       <Container>
         <div className="sc-auth-layout">
           <div className="sc-auth-intro">
-            <Badge tone="coral">SquadChoice Account</Badge>
+            <Badge tone="cobalt">SquadChoice Account</Badge>
             <h1 id="login-title">Welcome back to the table</h1>
             <p className="sc-auth-intro__lead">
               Sign in to manage your dining preferences, host squads, or join a group using an
@@ -97,7 +97,7 @@ export function LoginPage() {
           <Card elevated className="sc-auth-card">
             <div>
               <h2>Sign in</h2>
-              <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>
+              <p className="sc-auth-card__subtitle">
                 Enter your email and password to access your SquadChoice workspace.
               </p>
             </div>
@@ -133,7 +133,9 @@ export function LoginPage() {
                 suffixAction={
                   <button
                     type="button"
+                    className="sc-auth-eye-btn"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
                     onClick={() => setShowPassword((prev) => !prev)}
                   >
                     {showPassword ? (

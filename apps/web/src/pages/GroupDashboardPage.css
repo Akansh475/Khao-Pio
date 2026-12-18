@@ -71,7 +71,7 @@
   .sc-dashboard__grid {
     display: grid;
     gap: var(--space-6);
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     margin-block-end: var(--space-8);
   }
 

@@ -108,7 +108,7 @@ export function RegisterPage() {
       <Container>
         <div className="sc-auth-layout">
           <div className="sc-auth-intro">
-            <Badge tone="sage">Join SquadChoice</Badge>
+            <Badge tone="cobalt">Join SquadChoice</Badge>
             <h1 id="register-title">Set your preferences once, decide faster together</h1>
             <p className="sc-auth-intro__lead">
               Create your account to build your food profile, start new dining groups as a host, or
@@ -133,7 +133,7 @@ export function RegisterPage() {
           <Card elevated className="sc-auth-card">
             <div>
               <h2>Create account</h2>
-              <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>
+              <p className="sc-auth-card__subtitle">
                 Start with your essentials—you can refine restrictions and avatars anytime.
               </p>
             </div>
@@ -199,7 +199,9 @@ export function RegisterPage() {
                 suffixAction={
                   <button
                     type="button"
+                    className="sc-auth-eye-btn"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
                     onClick={() => setShowPassword((prev) => !prev)}
                   >
                     {showPassword ? (
