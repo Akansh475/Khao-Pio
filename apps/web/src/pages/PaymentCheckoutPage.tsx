@@ -48,7 +48,7 @@ const METHOD_PLACEHOLDERS: ReadonlyArray<{
 
 export function PaymentCheckoutPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>();
-  const { user, authStatus, session, setSession, loading, error } =
+  const { user, authStatus, session, setSession, loading, error, reload } =
     usePaymentSession(sessionId);
 
   const [method, setMethod] = useState<PaymentMethodPlaceholder>('DEMO_INSTANT_PAY');
@@ -132,7 +132,18 @@ export function PaymentCheckoutPage() {
             <p className="sc-text-muted">Loading simulated checkout…</p>
           </Card>
         ) : error && !session ? (
-          <AlertBanner tone="error">{error}</AlertBanner>
+          <AlertBanner tone="error" title="Could not load checkout">
+            <p style={{ margin: '0 0 var(--space-3)' }}>{error}</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void reload()}>
+                <RotateCcw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+              <Button to="/pay" variant="ghost" size="sm">
+                Back to SquadPay
+              </Button>
+            </div>
+          </AlertBanner>
         ) : session ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             <SessionNavHeader

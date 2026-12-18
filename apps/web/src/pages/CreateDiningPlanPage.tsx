@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, CalendarPlus } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, CalendarPlus, RefreshCw } from 'lucide-react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { GroupDetailDto, GroupSummaryDto } from '@squadchoice/shared';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
@@ -16,7 +17,14 @@ import './SquadDinePages.css';
 
 export function CreateDiningPlanPage() {
   const { groupId: routeGroupId } = useParams<{ groupId: string }>();
+  const [searchParams] = useSearchParams();
+  const initialCuisine = searchParams.get('cuisine') ?? '';
+  const initialBudgetParam = searchParams.get('budget') ?? '';
+  const recTitle = searchParams.get('recTitle') ?? '';
+  const recSessionId = searchParams.get('recSessionId') ?? '';
+
   const navigate = useNavigate();
+  const { activeGroupId, setActiveGroupId } = useActiveGroup();
   const { notify } = useToast();
   const groupSelectId = useId();
   const areaListId = useId();
@@ -29,15 +37,26 @@ export function CreateDiningPlanPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const defaultDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(() =>
+    recTitle ? `${recTitle.slice(0, 60)} Plan` : ''
+  );
   const [diningDate, setDiningDate] = useState(defaultDate);
   const [preferredTime, setPreferredTime] = useState('19:30');
   const [locationArea, setLocationArea] = useState('Downtown');
   const [partySize, setPartySize] = useState('4');
-  const [maxBudgetPerPerson, setMaxBudgetPerPerson] = useState('25');
+  const [maxBudgetPerPerson, setMaxBudgetPerPerson] = useState(() => {
+    const parsed = Number(initialBudgetParam);
+    return Number.isFinite(parsed) && parsed >= 1 ? String(parsed) : '25';
+  });
   const [maxDistanceKm, setMaxDistanceKm] = useState('5');
-  const [occasion, setOccasion] = useState('');
-  const [additionalRequirements, setAdditionalRequirements] = useState('');
+  const [occasion, setOccasion] = useState(() =>
+    initialCuisine ? `SquadAI ${initialCuisine} Pick` : ''
+  );
+  const [additionalRequirements, setAdditionalRequirements] = useState(() =>
+    recTitle
+      ? `Seeded from SquadAI recommendation: ${recTitle}${initialCuisine ? ` (${initialCuisine})` : ''}`
+      : ''
+  );
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -49,19 +68,29 @@ export function CreateDiningPlanPage() {
       setLoadError(null);
       try {
         const listRes = await apiClient.groups.list(signal);
-        setGroups(listRes.groups);
+        const groupList = Array.isArray(listRes?.groups) ? listRes.groups : [];
+        setGroups(groupList);
         const targetId =
           routeGroupId ??
-          listRes.groups.find((g) => g.role === 'HOST')?.id ??
-          listRes.groups[0]?.id ??
+          (activeGroupId && groupList.some((g) => g.id === activeGroupId)
+            ? activeGroupId
+            : undefined) ??
+          groupList.find((g) => g.role === 'HOST')?.id ??
+          groupList[0]?.id ??
           '';
         setSelectedGroupId(targetId);
 
         if (targetId) {
+          setActiveGroupId(targetId);
           const detailRes = await apiClient.groups.getDetail(targetId, signal);
           setGroupDetail(detailRes.group);
           setPartySize(String(Math.max(1, detailRes.group.memberCount)));
-          setMaxBudgetPerPerson(String(detailRes.group.maxBudgetPerPerson));
+          const parsedBudgetParam = Number(initialBudgetParam);
+          setMaxBudgetPerPerson(
+            Number.isFinite(parsedBudgetParam) && parsedBudgetParam >= 1
+              ? String(Math.min(parsedBudgetParam, detailRes.group.maxBudgetPerPerson))
+              : String(detailRes.group.maxBudgetPerPerson)
+          );
           setTitle((prev) => prev || `${detailRes.group.name} Dinner`);
         }
       } catch (err) {
@@ -75,7 +104,7 @@ export function CreateDiningPlanPage() {
         }
       }
     },
-    [routeGroupId]
+    [routeGroupId, activeGroupId, initialBudgetParam, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -151,7 +180,10 @@ export function CreateDiningPlanPage() {
         additionalRequirements: additionalRequirements.trim()
       });
       notify('Dining plan created! Now review SquadAI constraints and shortlist.', 'success');
-      navigate(`/groups/${selectedGroupId}/dine/${res.plan.id}`);
+      const nextQuery = initialCuisine
+        ? `?cuisine=${encodeURIComponent(initialCuisine)}`
+        : '';
+      navigate(`/groups/${selectedGroupId}/dine/${res.plan.id}${nextQuery}`);
     } catch (err) {
       setSubmitError(
         err instanceof ApiClientError ? err.message : 'Unable to create dining plan.'
@@ -183,7 +215,13 @@ export function CreateDiningPlanPage() {
             Back to SquadDine
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{loadError}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load dining setup">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{loadError}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void loadData()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+            </AlertBanner>
           </div>
         </Container>
       </section>
@@ -218,6 +256,14 @@ export function CreateDiningPlanPage() {
               dietary constraints.
             </p>
           </div>
+
+          {recSessionId || initialCuisine ? (
+            <AlertBanner tone="success" title="Pre-filled from SquadAI recommendation">
+              {recTitle ? `Focused on "${recTitle}"` : 'Using your SquadAI context'}
+              {initialCuisine ? ` (${initialCuisine} cuisine)` : ''}. Group allergies, dietary
+              floor, and tightest individual budget remain strictly enforced.
+            </AlertBanner>
+          ) : null}
 
           {!groupDetail || groups.length === 0 ? (
             <AlertBanner tone="warning" title="No group available">

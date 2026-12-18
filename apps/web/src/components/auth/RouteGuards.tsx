@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { Card, Container } from '../ui';
+import { getSafeRedirectTarget } from '../../utils/navigation';
+import { AlertBanner, Button, Card, Container } from '../ui';
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { status } = useAuth();
+  const { status, sessionError, retrySessionCheck } = useAuth();
   const location = useLocation();
 
   if (status === 'loading') {
@@ -19,9 +21,37 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  if (status === 'unauthenticated') {
+  if (status === 'unauthenticated' && sessionError) {
     const target = `${location.pathname}${location.search}`;
-    return <Navigate to={`/login?redirect=${encodeURIComponent(target)}`} replace />;
+    return (
+      <section style={{ paddingBlock: 'var(--space-16)' }}>
+        <Container narrow>
+          <Card elevated style={{ gap: 'var(--space-4)' }}>
+            <AlertBanner tone="error" title="Session verification unavailable">
+              {sessionError}
+            </AlertBanner>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              <Button type="button" variant="primary" size="sm" onClick={() => void retrySessionCheck()}>
+                <RefreshCw size={15} aria-hidden="true" />
+                Retry Session Check
+              </Button>
+              <Button to={`/login?redirect=${encodeURIComponent(target)}`} variant="secondary" size="sm">
+                Go to Sign In
+              </Button>
+            </div>
+          </Card>
+        </Container>
+      </section>
+    );
+  }
+
+  if (status === 'unauthenticated') {
+    const rawTarget = `${location.pathname}${location.search}`;
+    const safeTarget =
+      location.pathname === '/login' || location.pathname === '/register'
+        ? '/groups'
+        : rawTarget;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(safeTarget)}`} replace />;
   }
 
   return <>{children}</>;
@@ -44,10 +74,7 @@ export function GuestOnlyRoute({ children }: { children: ReactNode }) {
   }
 
   if (status === 'authenticated') {
-    const params = new URLSearchParams(location.search);
-    const redirect = params.get('redirect');
-    const safeRedirect = redirect && redirect.startsWith('/') ? redirect : '/groups';
-    return <Navigate to={safeRedirect} replace />;
+    return <Navigate to={getSafeRedirectTarget(location.search, '/groups')} replace />;
   }
 
   return <>{children}</>;

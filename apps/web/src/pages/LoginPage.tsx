@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ApiClientError } from '../services/apiClient';
+import { getSafeRedirectTarget } from '../utils/navigation';
 import { AlertBanner, Badge, Button, Card, Container, FormField } from '../components/ui';
 import './AuthPages.css';
 
@@ -27,7 +28,7 @@ export function LoginPage() {
 
   const searchParams = new URLSearchParams(location.search);
   const redirectTarget = searchParams.get('redirect');
-  const safeRedirect = redirectTarget && redirectTarget.startsWith('/') ? redirectTarget : '/groups';
+  const safeRedirect = getSafeRedirectTarget(location.search, '/groups');
 
   const validate = (): LoginErrors => {
     const errors: LoginErrors = {};

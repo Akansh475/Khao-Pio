@@ -4,6 +4,7 @@ import {
   Clock,
   Minus,
   Plus,
+  RefreshCw,
   ShoppingCart,
   Sparkles,
   Trash2
@@ -11,6 +12,7 @@ import {
 import { useParams } from 'react-router-dom';
 import type {
   GroupOrderDto,
+  MenuItemDto,
   OrderAiRecommendationResultDto,
   RestaurantMenuDto
 } from '@squadchoice/shared';
@@ -145,7 +147,15 @@ export function OrderMenuPage() {
             Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error ?? 'Menu unavailable.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load order menu">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{error ?? 'Menu unavailable.'}</p>
+              {orderId ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadOrderAndMenu()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
           </div>
         </Container>
       </section>
@@ -176,14 +186,60 @@ export function OrderMenuPage() {
     }))
     .filter((cat) => cat.items.length > 0);
 
+  const menuItemsById = new Map<string, MenuItemDto>(
+    menu.categories.flatMap((cat) => cat.items.map((item) => [item.id, item] as const))
+  );
+
+  const renderRecommendationAction = (menuItemId: string) => {
+    const item = menuItemsById.get(menuItemId);
+    const hasRequiredCustomization =
+      item?.customizations.some((c) => c.isRequired && c.isAvailable) ?? false;
+    const canQuickAdd =
+      canOrder && Boolean(item?.isAvailable) && !hasRequiredCustomization;
+
+    return (
+      <span style={{ display: 'inline-flex', gap: '0.35rem', marginInlineStart: '0.5rem' }}>
+        {canQuickAdd ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={busyId === menuItemId}
+            onClick={() =>
+              void handleAddToCart({
+                menuItemId,
+                quantity: 1,
+                customizationIds: [],
+                specialInstructions: ''
+              })
+            }
+          >
+            {busyId === menuItemId ? 'Adding…' : 'Quick Add'}
+          </Button>
+        ) : null}
+        <a
+          href={`#menu-item-${menuItemId}`}
+          style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--accent-primary)' }}
+        >
+          View
+        </a>
+      </span>
+    );
+  };
+
   return (
     <section className="sc-order-page" aria-labelledby="order-menu-heading">
       <Container>
         <div className="sc-order-top">
-          <Button to={`/order/${order.id}`} variant="ghost" size="sm">
-            <ArrowLeft size={16} aria-hidden="true" />
-            Back to {order.title}
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button to={`/order/${order.id}`} variant="ghost" size="sm">
+              <ArrowLeft size={16} aria-hidden="true" />
+              Back to {order.title}
+            </Button>
+            <Button to={`/groups/${order.groupId}`} variant="ghost" size="sm">
+              {order.groupName}
+            </Button>
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
             <OrderStatusBadge status={order.status} />
             <Button to={`/order/${order.id}/cart`} variant="primary" size="sm">
@@ -326,9 +382,10 @@ export function OrderMenuPage() {
                   </h3>
                   <ul style={{ margin: 0, paddingInlineStart: '1.1rem', fontSize: 'var(--text-sm)' }}>
                     {aiRecs.personalMenuItems.slice(0, 3).map((rec) => (
-                      <li key={rec.menuItemId}>
+                      <li key={rec.menuItemId} style={{ marginBlockEnd: '0.4rem' }}>
                         <strong>{rec.menuItemName}</strong> (${rec.price.toFixed(2)} •{' '}
                         {rec.compatibilityScore}% match) — {rec.reasons[0]}
+                        {renderRecommendationAction(rec.menuItemId)}
                       </li>
                     ))}
                   </ul>
@@ -340,9 +397,10 @@ export function OrderMenuPage() {
                   {aiRecs.groupSafeMenuItems.length > 0 ? (
                     <ul style={{ margin: 0, paddingInlineStart: '1.1rem', fontSize: 'var(--text-sm)' }}>
                       {aiRecs.groupSafeMenuItems.slice(0, 3).map((rec) => (
-                        <li key={rec.menuItemId}>
+                        <li key={rec.menuItemId} style={{ marginBlockEnd: '0.4rem' }}>
                           <strong>{rec.menuItemName}</strong> (${rec.price.toFixed(2)}) —{' '}
                           {rec.reasons[0]}
+                          {renderRecommendationAction(rec.menuItemId)}
                         </li>
                       ))}
                     </ul>
@@ -441,13 +499,14 @@ export function OrderMenuPage() {
                 </div>
                 <div className="sc-order-menu-grid">
                   {cat.items.map((item) => (
-                    <MenuItemCard
-                      key={item.id}
-                      item={item}
-                      canOrder={canOrder}
-                      busy={busyId === item.id}
-                      onAddToCart={(payload) => void handleAddToCart(payload)}
-                    />
+                    <div key={item.id} id={`menu-item-${item.id}`}>
+                      <MenuItemCard
+                        item={item}
+                        canOrder={canOrder}
+                        busy={busyId === item.id}
+                        onAddToCart={(payload) => void handleAddToCart(payload)}
+                      />
+                    </div>
                   ))}
                 </div>
               </section>

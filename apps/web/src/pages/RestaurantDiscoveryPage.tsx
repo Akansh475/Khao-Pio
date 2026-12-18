@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { ArrowLeft, RotateCcw, Search } from 'lucide-react';
-import { useParams } from 'react-router-dom';
+import { ArrowLeft, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { useParams, useSearchParams } from 'react-router-dom';
 import {
   CUISINE_OPTIONS,
   DIETARY_STYLE_OPTIONS,
@@ -21,19 +21,35 @@ import {
 import './SquadDinePages.css';
 
 export function RestaurantDiscoveryPage() {
-  const { groupId, planId } = useParams<{ groupId?: string; planId?: string }>();
+  const { groupId: routeGroupId, planId } = useParams<{ groupId?: string; planId?: string }>();
+  const [searchParams] = useSearchParams();
+  const groupId = routeGroupId ?? searchParams.get('groupId') ?? undefined;
+  const initialExcludedAllergens = searchParams.get('excludedAllergens') ?? '';
+
   const cuisineId = useId();
   const ratingId = useId();
   const dietaryId = useId();
   const vegId = useId();
 
-  const [query, setQuery] = useState('');
-  const [cuisine, setCuisine] = useState('');
-  const [maxBudget, setMaxBudget] = useState('');
-  const [minRating, setMinRating] = useState('');
-  const [maxDistance, setMaxDistance] = useState('');
-  const [dietaryStyle, setDietaryStyle] = useState<DietaryStyle | ''>('');
-  const [vegetarianOnly, setVegetarianOnly] = useState(false);
+  const [query, setQuery] = useState(searchParams.get('query') ?? '');
+  const [cuisine, setCuisine] = useState(searchParams.get('cuisine') ?? '');
+  const [maxBudget, setMaxBudget] = useState(searchParams.get('maxBudget') ?? '');
+  const [minRating, setMinRating] = useState(searchParams.get('minRating') ?? '');
+  const [maxDistance, setMaxDistance] = useState(searchParams.get('maxDistance') ?? '');
+  const [dietaryStyle, setDietaryStyle] = useState<DietaryStyle | ''>(
+    (searchParams.get('dietaryStyle') as DietaryStyle | '') ?? ''
+  );
+  const [vegetarianOnly, setVegetarianOnly] = useState(
+    searchParams.get('vegetarianOnly') === 'true'
+  );
+  const [excludedAllergens, setExcludedAllergens] = useState<string[]>(() =>
+    initialExcludedAllergens
+      ? initialExcludedAllergens
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : []
+  );
 
   const [restaurants, setRestaurants] = useState<RestaurantDto[]>([]);
   const [provider, setProvider] = useState<RestaurantProviderMetaDto | null>(null);
@@ -50,6 +66,7 @@ export function RestaurantDiscoveryPage() {
         maxDistance?: string;
         dietaryStyle?: DietaryStyle | '';
         vegetarianOnly?: boolean;
+        excludedAllergens?: string[];
       },
       signal?: AbortSignal
     ) => {
@@ -62,6 +79,7 @@ export function RestaurantDiscoveryPage() {
       const d = overrides?.maxDistance ?? maxDistance;
       const ds = overrides?.dietaryStyle ?? dietaryStyle;
       const veg = overrides?.vegetarianOnly ?? vegetarianOnly;
+      const allergens = overrides?.excludedAllergens ?? excludedAllergens;
 
       try {
         const res = await apiClient.dine.searchRestaurants(
@@ -72,7 +90,8 @@ export function RestaurantDiscoveryPage() {
             minRating: r ? Number(r) : undefined,
             maxDistanceKm: d ? Number(d) : undefined,
             dietaryStyle: ds || undefined,
-            vegetarianFriendlyOnly: veg || undefined
+            vegetarianFriendlyOnly: veg || undefined,
+            excludedAllergens: allergens.length > 0 ? allergens : undefined
           },
           signal
         );
@@ -91,7 +110,7 @@ export function RestaurantDiscoveryPage() {
         }
       }
     },
-    [query, cuisine, maxBudget, minRating, maxDistance, dietaryStyle, vegetarianOnly]
+    [query, cuisine, maxBudget, minRating, maxDistance, dietaryStyle, vegetarianOnly, excludedAllergens]
   );
 
   useEffect(() => {
@@ -115,6 +134,7 @@ export function RestaurantDiscoveryPage() {
     setMaxDistance('');
     setDietaryStyle('');
     setVegetarianOnly(false);
+    setExcludedAllergens([]);
     void runSearch({
       query: '',
       cuisine: '',
@@ -122,7 +142,8 @@ export function RestaurantDiscoveryPage() {
       minRating: '',
       maxDistance: '',
       dietaryStyle: '',
-      vegetarianOnly: false
+      vegetarianOnly: false,
+      excludedAllergens: []
     });
   };
 
@@ -131,12 +152,22 @@ export function RestaurantDiscoveryPage() {
       <Container>
         <div className="sc-dine-top">
           <Button
-            to={groupId && planId ? `/groups/${groupId}/dine/${planId}` : '/dine'}
+            to={
+              groupId && planId
+                ? `/groups/${groupId}/dine/${planId}`
+                : groupId
+                  ? `/groups/${groupId}/ai`
+                  : '/dine'
+            }
             variant="ghost"
             size="sm"
           >
             <ArrowLeft size={16} aria-hidden="true" />
-            {groupId && planId ? 'Back to Dining Plan' : 'Back to SquadDine'}
+            {groupId && planId
+              ? 'Back to Dining Plan'
+              : groupId
+                ? 'Back to SquadAI'
+                : 'Back to SquadDine'}
           </Button>
           <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
             {provider ? (
@@ -307,7 +338,15 @@ export function RestaurantDiscoveryPage() {
           </div>
         </Card>
 
-        {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}
+        {error ? (
+          <AlertBanner tone="error" title="Could not search restaurants">
+            <p style={{ margin: '0 0 var(--space-2)' }}>{error}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void runSearch()}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Retry
+            </Button>
+          </AlertBanner>
+        ) : null}
 
         {loading ? (
           <Card>
@@ -342,9 +381,19 @@ export function RestaurantDiscoveryPage() {
               {provider?.isDemo ? '(clearly labelled demo venues)' : ''}
             </p>
             <div className="sc-dine-restaurant-grid">
-              {restaurants.map((restaurant) => (
-                <RestaurantCard key={restaurant.id} restaurant={restaurant} />
-              ))}
+              {restaurants.map((restaurant) => {
+                const detailQs = new URLSearchParams();
+                if (groupId) detailQs.set('groupId', groupId);
+                if (planId) detailQs.set('planId', planId);
+                const detailQuery = detailQs.toString();
+                return (
+                  <RestaurantCard
+                    key={restaurant.id}
+                    restaurant={restaurant}
+                    detailTo={`/dine/restaurants/${encodeURIComponent(restaurant.id)}${detailQuery ? `?${detailQuery}` : ''}`}
+                  />
+                );
+              })}
             </div>
           </div>
         )}

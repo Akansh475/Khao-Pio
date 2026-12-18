@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Activity,
   ArrowLeft,
+  ArrowRight,
   Ban,
   Copy,
+  CreditCard,
   Link2,
   LogOut,
+  Plus,
   RefreshCw,
   Save,
   Settings,
@@ -16,11 +20,20 @@ import {
   UtensilsCrossed,
   Vote
 } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
-import type { GroupDetailDto } from '@squadchoice/shared';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import type {
+  DiningPlanDto,
+  GroupDetailDto,
+  GroupOrderDto,
+  PaymentSessionDto,
+  RecommendationSessionDto,
+  VotingSessionDto
+} from '@squadchoice/shared';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
+import { formatCents } from '../components/pay/payFormat';
 import {
   AlertBanner,
   Avatar,
@@ -35,10 +48,18 @@ import './GroupDashboardPage.css';
 export function GroupDashboardPage() {
   const { groupId } = useParams<{ groupId: string }>();
   const { user } = useAuth();
+  const { setActiveGroupId, refreshGroups } = useActiveGroup();
   const { notify } = useToast();
   const navigate = useNavigate();
 
   const [group, setGroup] = useState<GroupDetailDto | null>(null);
+  const [diningPlans, setDiningPlans] = useState<DiningPlanDto[]>([]);
+  const [groupOrders, setGroupOrders] = useState<GroupOrderDto[]>([]);
+  const [paymentSessions, setPaymentSessions] = useState<PaymentSessionDto[]>([]);
+  const [votingSessions, setVotingSessions] = useState<VotingSessionDto[]>([]);
+  const [aiSessions, setAiSessions] = useState<RecommendationSessionDto[]>([]);
+  const [activityError, setActivityError] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,10 +86,59 @@ export function GroupDashboardPage() {
       if (!groupId) return;
       setLoading(true);
       setError(null);
+      setActivityError(null);
       try {
         const res = await apiClient.groups.getDetail(groupId, signal);
         setGroup(res.group);
         syncFormFields(res.group);
+        setActiveGroupId(res.group.id);
+
+        const [plansRes, ordersRes, payRes, voteRes, aiRes] = await Promise.allSettled([
+          apiClient.dine.listGroupPlans(groupId, signal),
+          apiClient.order.listGroupOrders(groupId, signal),
+          apiClient.pay.listGroupSessions(groupId, signal),
+          apiClient.voting.list(groupId, signal),
+          apiClient.squadAi.listRecommendations(groupId, signal)
+        ]);
+
+        if (signal?.aborted) return;
+
+        let failedCount = 0;
+        if (plansRes.status === 'fulfilled') {
+          setDiningPlans(Array.isArray(plansRes.value?.plans) ? plansRes.value.plans : []);
+        } else {
+          failedCount += 1;
+        }
+        if (ordersRes.status === 'fulfilled') {
+          setGroupOrders(Array.isArray(ordersRes.value?.orders) ? ordersRes.value.orders : []);
+        } else {
+          failedCount += 1;
+        }
+        if (payRes.status === 'fulfilled') {
+          setPaymentSessions(
+            Array.isArray(payRes.value?.sessions) ? payRes.value.sessions : []
+          );
+        } else {
+          failedCount += 1;
+        }
+        if (voteRes.status === 'fulfilled') {
+          setVotingSessions(
+            Array.isArray(voteRes.value?.sessions) ? voteRes.value.sessions : []
+          );
+        } else {
+          failedCount += 1;
+        }
+        if (aiRes.status === 'fulfilled') {
+          setAiSessions(Array.isArray(aiRes.value?.sessions) ? aiRes.value.sessions : []);
+        } else {
+          failedCount += 1;
+        }
+
+        if (failedCount > 0) {
+          setActivityError(
+            'Some group module activity could not be loaded right now. Try refreshing.'
+          );
+        }
       } catch (err) {
         if (signal?.aborted) return;
         setError(
@@ -80,7 +150,7 @@ export function GroupDashboardPage() {
         }
       }
     },
-    [groupId]
+    [groupId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -88,6 +158,72 @@ export function GroupDashboardPage() {
     void loadGroup(controller.signal);
     return () => controller.abort();
   }, [loadGroup]);
+
+  const recentActivity = useMemo(() => {
+    const events: Array<{
+      id: string;
+      kind: 'SquadDine' | 'SquadOrder' | 'SquadPay' | 'Voting' | 'SquadAI';
+      title: string;
+      detail: string;
+      timestamp: string;
+      to: string;
+    }> = [];
+
+    for (const plan of diningPlans) {
+      events.push({
+        id: `plan-${plan.id}`,
+        kind: 'SquadDine',
+        title: plan.title,
+        detail: `${plan.status.replace(/_/g, ' ')} • ${plan.diningDate} (${plan.locationArea})`,
+        timestamp: plan.updatedAt || plan.createdAt,
+        to: `/groups/${plan.groupId}/dine/${plan.id}`
+      });
+    }
+    for (const order of groupOrders) {
+      events.push({
+        id: `order-${order.id}`,
+        kind: 'SquadOrder',
+        title: order.title,
+        detail: `${order.status} • ${order.restaurant.name} ($${order.costBreakdown.finalEstimatedTotal.toFixed(2)})`,
+        timestamp: order.updatedAt || order.createdAt,
+        to: `/order/${order.id}`
+      });
+    }
+    for (const pay of paymentSessions) {
+      events.push({
+        id: `pay-${pay.id}`,
+        kind: 'SquadPay',
+        title: pay.orderSnapshot.orderTitle,
+        detail: `${pay.status.replace(/_/g, ' ')} • Collected ${formatCents(pay.reconciliation.netSimulatedCollectedCents)} / ${formatCents(pay.totalAmountCents)}`,
+        timestamp: pay.updatedAt || pay.createdAt,
+        to: `/pay/sessions/${pay.id}`
+      });
+    }
+    for (const vote of votingSessions) {
+      events.push({
+        id: `vote-${vote.id}`,
+        kind: 'Voting',
+        title: vote.title,
+        detail: `${vote.status} • ${vote.totalVotes}/${vote.eligibleVotersCount} voted`,
+        timestamp: vote.closedAt || vote.createdAt,
+        to: `/groups/${vote.groupId}/voting`
+      });
+    }
+    for (const rec of aiSessions) {
+      events.push({
+        id: `ai-${rec.id}`,
+        kind: 'SquadAI',
+        title: `SquadAI Run (${rec.ecosystem})`,
+        detail: `${rec.results.length} recommendation(s) • ${rec.mode === 'ai' ? rec.providerLabel : 'Deterministic Engine'}`,
+        timestamp: rec.createdAt,
+        to: `/groups/${rec.groupId}/ai/recommendations/${rec.id}`
+      });
+    }
+
+    return events
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+      .slice(0, 8);
+  }, [diningPlans, groupOrders, paymentSessions, votingSessions, aiSessions]);
 
   const activeInvitations = group?.invitations.filter((inv) => inv.isActive) ?? [];
   const primaryInvite = activeInvitations[0] ?? null;
@@ -193,6 +329,8 @@ export function GroupDashboardPage() {
     setBusyAction('leave');
     try {
       const result = await apiClient.groups.leave(group.id);
+      setActiveGroupId(null);
+      void refreshGroups();
       notify(
         result.groupDeleted ? 'Group disbanded.' : `You left "${group.name}".`,
         'info'
@@ -213,6 +351,8 @@ export function GroupDashboardPage() {
     setBusyAction('disband');
     try {
       await apiClient.groups.delete(group.id);
+      setActiveGroupId(null);
+      void refreshGroups();
       notify(`"${group.name}" has been disbanded.`, 'info');
       navigate('/groups', { replace: true });
     } catch (err) {
@@ -248,7 +388,11 @@ export function GroupDashboardPage() {
             </Button>
           </div>
           <AlertBanner tone="error" title="Group unavailable">
-            {error ?? 'Could not load this group.'}
+            <p style={{ margin: '0 0 var(--space-3)' }}>{error ?? 'Could not load this group.'}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void loadGroup()}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Retry
+            </Button>
           </AlertBanner>
         </Container>
       </section>
@@ -285,6 +429,18 @@ export function GroupDashboardPage() {
             >
               <ShoppingBag size={15} aria-hidden="true" />
               SquadOrder
+            </Button>
+            <Button
+              to={
+                paymentSessions[0]
+                  ? `/pay/sessions/${paymentSessions[0].id}`
+                  : '/pay'
+              }
+              variant="secondary"
+              size="sm"
+            >
+              <CreditCard size={15} aria-hidden="true" />
+              SquadPay
             </Button>
             <Button to={`/groups/${group.id}/ai`} variant={isHost ? 'secondary' : 'primary'} size="sm">
               <Sparkles size={15} aria-hidden="true" />
@@ -374,6 +530,226 @@ export function GroupDashboardPage() {
             </div>
           </div>
         </Card>
+
+        {activityError ? (
+          <div style={{ marginBlockEnd: 'var(--space-6)' }}>
+            <AlertBanner tone="warning" title="Partial dashboard load">
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-3)' }}>
+                <span>{activityError}</span>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadGroup()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              </div>
+            </AlertBanner>
+          </div>
+        ) : null}
+
+        <div className="sc-dashboard__workspace-grid" aria-label="Group plans, orders, and payments">
+          <Card elevated style={{ gap: 'var(--space-4)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                <UtensilsCrossed size={18} aria-hidden="true" />
+                <h2 style={{ margin: 0 }}>Active Dining Plans ({diningPlans.length})</h2>
+              </div>
+              {isHost ? (
+                <Button to={`/groups/${group.id}/dine/new`} variant="secondary" size="sm">
+                  <Plus size={14} aria-hidden="true" />
+                  New Plan
+                </Button>
+              ) : (
+                <Button to="/dine" variant="ghost" size="sm">
+                  SquadDine
+                </Button>
+              )}
+            </div>
+
+            {diningPlans.length === 0 ? (
+              <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', margin: 0 }}>
+                No dining plans for this group yet.{' '}
+                {isHost
+                  ? 'Create a SquadDine plan or launch one from SquadAI recommendations.'
+                  : 'Plans created by the group host will appear here.'}
+              </p>
+            ) : (
+              <div className="sc-dashboard__item-list">
+                {diningPlans.slice(0, 4).map((plan) => (
+                  <div key={plan.id} className="sc-dashboard__item-row">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' }}>
+                      <strong>{plan.title}</strong>
+                      <Badge tone={plan.selectedItem ? 'sage' : 'cobalt'}>
+                        {plan.status.replace(/_/g, ' ')}
+                      </Badge>
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                      {plan.diningDate} at {plan.preferredTime} • {plan.locationArea} • Cap $
+                      {plan.effectiveBudgetCapPerPerson}/person
+                    </span>
+                    {plan.selectedItem ? (
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--accent-sage)', fontWeight: 600 }}>
+                        Winner: {plan.selectedItem.restaurant.name}
+                      </span>
+                    ) : null}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                      <Button to={`/groups/${group.id}/dine/${plan.id}`} variant="primary" size="sm">
+                        Open Plan
+                        <ArrowRight size={13} aria-hidden="true" />
+                      </Button>
+                      {plan.linkedOrderId ? (
+                        <Button to={`/order/${plan.linkedOrderId}`} variant="secondary" size="sm">
+                          Linked Order
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card elevated style={{ gap: 'var(--space-4)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                <ShoppingBag size={18} aria-hidden="true" />
+                <h2 style={{ margin: 0 }}>Group Orders ({groupOrders.length})</h2>
+              </div>
+              {isHost ? (
+                <Button to={`/groups/${group.id}/order/new`} variant="secondary" size="sm">
+                  <Plus size={14} aria-hidden="true" />
+                  New Order
+                </Button>
+              ) : (
+                <Button to="/order" variant="ghost" size="sm">
+                  SquadOrder
+                </Button>
+              )}
+            </div>
+
+            {groupOrders.length === 0 ? (
+              <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', margin: 0 }}>
+                No group food orders yet. Start one directly or convert a winning SquadDine plan
+                into a shared cart.
+              </p>
+            ) : (
+              <div className="sc-dashboard__item-list">
+                {groupOrders.slice(0, 4).map((order) => (
+                  <div key={order.id} className="sc-dashboard__item-row">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' }}>
+                      <strong>{order.title}</strong>
+                      <Badge tone={order.status === 'OPEN' ? 'sage' : 'amber'}>
+                        {order.status}
+                      </Badge>
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                      {order.restaurant.name} • {order.participants.length} participating • Est. $
+                      {order.costBreakdown.finalEstimatedTotal.toFixed(2)}
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                      <Button to={`/order/${order.id}`} variant="primary" size="sm">
+                        Open Order
+                      </Button>
+                      {order.status === 'OPEN' && !order.isDeadlinePassed ? (
+                        <Button to={`/order/${order.id}/menu`} variant="secondary" size="sm">
+                          Browse Menu
+                        </Button>
+                      ) : null}
+                      {order.status === 'PLACED' || order.status === 'COMPLETED' ? (
+                        <Button to={`/pay/orders/${order.id}`} variant="secondary" size="sm">
+                          SquadPay
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card elevated style={{ gap: 'var(--space-4)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                <CreditCard size={18} aria-hidden="true" />
+                <h2 style={{ margin: 0 }}>SquadPay Sessions ({paymentSessions.length})</h2>
+              </div>
+              <Button to="/pay" variant="ghost" size="sm">
+                SquadPay Hub
+              </Button>
+            </div>
+
+            {paymentSessions.length === 0 ? (
+              <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', margin: 0 }}>
+                No bill split sessions yet. Once a group order is placed, launch SquadPay from the
+                order page.
+              </p>
+            ) : (
+              <div className="sc-dashboard__item-list">
+                {paymentSessions.slice(0, 4).map((ps) => (
+                  <div key={ps.id} className="sc-dashboard__item-row">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' }}>
+                      <strong>{ps.orderSnapshot.orderTitle}</strong>
+                      <Badge tone={ps.status === 'PAID' ? 'sage' : 'cobalt'}>
+                        {ps.status.replace(/_/g, ' ')}
+                      </Badge>
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                      Collected {formatCents(ps.reconciliation.netSimulatedCollectedCents)} /{' '}
+                      {formatCents(ps.totalAmountCents)} • {ps.reconciliation.pendingParticipantsCount} pending
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                      <Button to={`/pay/sessions/${ps.id}`} variant="primary" size="sm">
+                        Open Split
+                      </Button>
+                      <Button to={`/pay/sessions/${ps.id}/checkout`} variant="secondary" size="sm">
+                        Checkout (Demo)
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card elevated style={{ gap: 'var(--space-4)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                <Activity size={18} aria-hidden="true" />
+                <h2 style={{ margin: 0 }}>Recent Group Activity</h2>
+              </div>
+              <Button to={`/groups/${group.id}/ai`} variant="ghost" size="sm">
+                <Sparkles size={14} aria-hidden="true" />
+                SquadAI
+              </Button>
+            </div>
+
+            {recentActivity.length === 0 ? (
+              <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)', margin: 0 }}>
+                No dining plans, group orders, votes, or SquadAI runs recorded yet for this squad.
+              </p>
+            ) : (
+              <div>
+                {recentActivity.map((ev) => (
+                  <div key={ev.id} className="sc-dashboard__activity-row">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                        <Badge tone="neutral">{ev.kind}</Badge>
+                        <strong>{ev.title}</strong>
+                      </div>
+                      <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginBlockStart: '0.2rem' }}>
+                        {ev.detail} • {new Date(ev.timestamp).toLocaleString()}
+                      </span>
+                    </div>
+                    <Link
+                      to={ev.to}
+                      style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--accent-primary)' }}
+                    >
+                      Open →
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
 
         <div className="sc-dashboard__grid">
           <Card elevated style={{ gap: 'var(--space-4)' }}>

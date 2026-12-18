@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { SQUAD_MODULES } from '@squadchoice/shared';
-import { GuestOnlyRoute, ProtectedRoute } from './components/auth/RouteGuards';
+import { ProtectedRoute, GuestOnlyRoute } from './components/auth/RouteGuards';
 import { PageShell } from './components/layout/PageShell';
+import { AppErrorBoundary } from './components/ui/AppErrorBoundary';
 import { AuthProvider } from './context/AuthContext';
+import { ActiveGroupProvider } from './context/GroupContext';
 import { ToastProvider } from './context/ToastContext';
 import { CreateDiningPlanPage } from './pages/CreateDiningPlanPage';
 import { CreateGroupOrderPage } from './pages/CreateGroupOrderPage';
@@ -36,6 +38,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { RestaurantDetailPage } from './pages/RestaurantDetailPage';
 import { RestaurantDiscoveryPage } from './pages/RestaurantDiscoveryPage';
 import { SquadAiDashboardPage } from './pages/SquadAiDashboardPage';
+import { SquadAiHubPage } from './pages/SquadAiHubPage';
 import { SquadDineDashboardPage } from './pages/SquadDineDashboardPage';
 import { SquadOrderDashboardPage } from './pages/SquadOrderDashboardPage';
 import { SquadPayDashboardPage } from './pages/SquadPayDashboardPage';
@@ -61,9 +64,11 @@ export function AppRoutes() {
   return (
     <ToastProvider>
       <AuthProvider>
-        <PageShell>
-          <ScrollManager />
-          <Routes>
+        <ActiveGroupProvider>
+          <PageShell>
+            <ScrollManager />
+            <AppErrorBoundary>
+              <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/dine" element={<SquadDineDashboardPage />} />
             <Route path="/dine/discover" element={<RestaurantDiscoveryPage />} />
@@ -126,11 +131,13 @@ export function AppRoutes() {
                 </ProtectedRoute>
               }
             />
+            <Route path="/ai" element={<SquadAiHubPage />} />
             {SQUAD_MODULES.filter(
               (mod) =>
                 mod.id !== 'squad-dine' &&
                 mod.id !== 'squad-order' &&
-                mod.id !== 'squad-pay'
+                mod.id !== 'squad-pay' &&
+                mod.id !== 'squad-ai'
             ).map((mod) => (
               <Route
                 key={mod.id}
@@ -326,9 +333,11 @@ export function AppRoutes() {
               }
             />
 
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </PageShell>
+                <Route path="*" element={<NotFoundPage />} />
+              </Routes>
+            </AppErrorBoundary>
+          </PageShell>
+        </ActiveGroupProvider>
       </AuthProvider>
     </ToastProvider>
   );

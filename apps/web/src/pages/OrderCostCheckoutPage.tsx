@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Lock, Truck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Lock, RefreshCw, Truck } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { GroupDetailDto, GroupOrderDto } from '@squadchoice/shared';
 import { OrderCostBreakdownCard } from '../components/order/OrderCostBreakdownCard';
@@ -100,7 +100,15 @@ export function OrderCostCheckoutPage() {
             Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error ?? 'Order unavailable.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load cost summary">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{error ?? 'Order unavailable.'}</p>
+              {orderId ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadCheckout()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
           </div>
         </Container>
       </section>
@@ -113,10 +121,15 @@ export function OrderCostCheckoutPage() {
     <section className="sc-order-page" aria-labelledby="checkout-heading">
       <Container narrow>
         <div className="sc-order-top">
-          <Button to={`/order/${order.id}/cart`} variant="ghost" size="sm">
-            <ArrowLeft size={16} aria-hidden="true" />
-            Back to Shared Cart
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button to={`/order/${order.id}/cart`} variant="ghost" size="sm">
+              <ArrowLeft size={16} aria-hidden="true" />
+              Back to Shared Cart
+            </Button>
+            <Button to={`/groups/${order.groupId}`} variant="ghost" size="sm">
+              {order.groupName}
+            </Button>
+          </div>
           <OrderStatusBadge status={order.status} />
         </div>
 

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Lock,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   Trophy,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import type { GroupDetailDto, VotingSessionDto } from '@squadchoice/shared';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
@@ -25,6 +27,7 @@ import './GroupVotingPage.css';
 
 export function GroupVotingPage() {
   const { groupId } = useParams<{ groupId: string }>();
+  const { setActiveGroupId } = useActiveGroup();
   const { notify } = useToast();
 
   const [group, setGroup] = useState<GroupDetailDto | null>(null);
@@ -47,6 +50,7 @@ export function GroupVotingPage() {
       if (!groupId) return;
       setLoading(true);
       setError(null);
+      setActiveGroupId(groupId);
       try {
         const [groupRes, voteRes] = await Promise.all([
           apiClient.groups.getDetail(groupId, signal),
@@ -65,7 +69,7 @@ export function GroupVotingPage() {
         }
       }
     },
-    [groupId]
+    [groupId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -194,7 +198,17 @@ export function GroupVotingPage() {
             Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error ?? 'Voting workspace unavailable.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load voting sessions">
+              <p style={{ margin: '0 0 var(--space-3)' }}>
+                {error ?? 'Voting workspace unavailable.'}
+              </p>
+              {groupId ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadVoting()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
           </div>
         </Container>
       </section>

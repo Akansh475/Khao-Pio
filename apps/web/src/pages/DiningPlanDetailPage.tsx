@@ -7,6 +7,7 @@ import {
   Compass,
   Lock,
   MapPin,
+  RefreshCw,
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
@@ -14,7 +15,7 @@ import {
   Users,
   Vote
 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   CUISINE_OPTIONS,
   type DiningPlanDto,
@@ -23,6 +24,7 @@ import {
 import { CostEstimateCard } from '../components/dine/CostEstimateCard';
 import { ReservationHandoffCard } from '../components/dine/ReservationHandoffCard';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
@@ -36,14 +38,21 @@ import './SquadDinePages.css';
 
 export function DiningPlanDetailPage() {
   const { groupId, planId } = useParams<{ groupId: string; planId: string }>();
+  const [searchParams] = useSearchParams();
+  const initialCuisine = searchParams.get('cuisine') ?? '';
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { setActiveGroupId } = useActiveGroup();
   const { notify } = useToast();
   const cuisineSelectId = useId();
 
   const [group, setGroup] = useState<GroupDetailDto | null>(null);
   const [plan, setPlan] = useState<DiningPlanDto | null>(null);
-  const [cuisineFilter, setCuisineFilter] = useState('');
+  const [cuisineFilter, setCuisineFilter] = useState(
+    CUISINE_OPTIONS.includes(initialCuisine as (typeof CUISINE_OPTIONS)[number])
+      ? initialCuisine
+      : ''
+  );
   const [selectedVoteOptionId, setSelectedVoteOptionId] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -54,6 +63,7 @@ export function DiningPlanDetailPage() {
       if (!groupId || !planId) return;
       setLoading(true);
       setError(null);
+      setActiveGroupId(groupId);
       try {
         const [groupRes, planRes] = await Promise.all([
           apiClient.groups.getDetail(groupId, signal),
@@ -72,7 +82,7 @@ export function DiningPlanDetailPage() {
         }
       }
     },
-    [groupId, planId]
+    [groupId, planId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -259,7 +269,15 @@ export function DiningPlanDetailPage() {
             Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error ?? 'Dining plan unavailable.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load dining plan">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{error ?? 'Dining plan unavailable.'}</p>
+              {groupId && planId ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadPlan()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
           </div>
         </Container>
       </section>
@@ -548,7 +566,7 @@ export function DiningPlanDetailPage() {
 
                       <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
                         <Button
-                          to={`/dine/restaurants/${encodeURIComponent(item.restaurant.id)}`}
+                          to={`/dine/restaurants/${encodeURIComponent(item.restaurant.id)}?groupId=${encodeURIComponent(groupId)}&planId=${encodeURIComponent(plan.id)}`}
                           variant="secondary"
                           size="sm"
                         >
@@ -899,7 +917,7 @@ export function DiningPlanDetailPage() {
                     </Button>
                   ) : null}
                   <Button
-                    to={`/dine/restaurants/${encodeURIComponent(plan.selectedItem.restaurant.id)}`}
+                    to={`/dine/restaurants/${encodeURIComponent(plan.selectedItem.restaurant.id)}?groupId=${encodeURIComponent(groupId)}&planId=${encodeURIComponent(plan.id)}`}
                     variant="secondary"
                     size="sm"
                   >

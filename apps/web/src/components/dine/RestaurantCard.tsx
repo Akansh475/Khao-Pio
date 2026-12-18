@@ -5,12 +5,14 @@ import './DineComponents.css';
 
 interface RestaurantCardProps {
   restaurant: RestaurantDto;
+  detailTo?: string;
   actionLabel?: string;
   onAction?: (restaurant: RestaurantDto) => void;
 }
 
 export function RestaurantCard({
   restaurant,
+  detailTo,
   actionLabel,
   onAction
 }: RestaurantCardProps) {
@@ -99,7 +101,11 @@ export function RestaurantCard({
       </div>
 
       <footer className="sc-restaurant-card__footer">
-        <Button to={`/dine/restaurants/${encodeURIComponent(restaurant.id)}`} variant="secondary" size="sm">
+        <Button
+          to={detailTo ?? `/dine/restaurants/${encodeURIComponent(restaurant.id)}`}
+          variant="secondary"
+          size="sm"
+        >
           View Details
         </Button>
 

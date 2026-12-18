@@ -3,14 +3,16 @@ import { LogOut, Menu, Users, UtensilsCrossed, X } from 'lucide-react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { PRODUCT_IDENTITY, SQUAD_MODULES } from '@squadchoice/shared';
 import { useAuth } from '../../context/AuthContext';
+import { useActiveGroup } from '../../context/GroupContext';
 import { useToast } from '../../context/ToastContext';
-import { Avatar, Button, Container, ThemeToggle } from '../ui';
+import { Avatar, Badge, Button, Container, ThemeToggle } from '../ui';
 import './Navbar.css';
 
 export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const mobileMenuId = useId();
   const { user, status, logout } = useAuth();
+  const { activeGroup } = useActiveGroup();
   const { notify } = useToast();
   const navigate = useNavigate();
 
@@ -42,6 +44,15 @@ export function Navbar() {
               <NavLink to="/groups" className="sc-navbar__link">
                 <Users size={15} aria-hidden="true" />
                 Groups
+              </NavLink>
+            ) : null}
+            {status === 'authenticated' && activeGroup ? (
+              <NavLink
+                to={`/groups/${activeGroup.id}`}
+                className="sc-navbar__link"
+                aria-label={`Active squad: ${activeGroup.name}`}
+              >
+                <Badge tone="sage">{activeGroup.name}</Badge>
               </NavLink>
             ) : null}
             {SQUAD_MODULES.map((mod) => (
@@ -113,6 +124,17 @@ export function Navbar() {
                         <span>Groups</span>
                       </NavLink>
                     </li>
+                    {activeGroup ? (
+                      <li>
+                        <NavLink
+                          to={`/groups/${activeGroup.id}`}
+                          className="sc-navbar__mobile-link"
+                          onClick={closeMenu}
+                        >
+                          <span>Active: {activeGroup.name}</span>
+                        </NavLink>
+                      </li>
+                    ) : null}
                     <li>
                       <NavLink to="/profile" className="sc-navbar__mobile-link" onClick={closeMenu}>
                         <span>My Profile</span>

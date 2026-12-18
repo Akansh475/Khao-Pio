@@ -11,7 +11,7 @@ import './SquadPayPages.css';
 
 export function PaymentHistoryPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>();
-  const { authStatus, session, loading, error } = usePaymentSession(sessionId);
+  const { authStatus, session, loading, error, reload } = usePaymentSession(sessionId);
   const ledgerCaptionId = useId();
 
   if (authStatus !== 'authenticated') {
@@ -37,7 +37,18 @@ export function PaymentHistoryPage() {
             <p className="sc-text-muted">Loading payment ledger and history…</p>
           </Card>
         ) : error && !session ? (
-          <AlertBanner tone="error">{error}</AlertBanner>
+          <AlertBanner tone="error" title="Could not load ledger history">
+            <p style={{ margin: '0 0 var(--space-3)' }}>{error}</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void reload()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+              <Button to="/pay" variant="ghost" size="sm">
+                Back to SquadPay
+              </Button>
+            </div>
+          </AlertBanner>
         ) : session ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             <SessionNavHeader

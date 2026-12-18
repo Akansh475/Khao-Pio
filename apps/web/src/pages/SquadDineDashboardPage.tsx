@@ -5,6 +5,7 @@ import {
   Compass,
   MapPin,
   Plus,
+  RefreshCw,
   Sparkles,
   Users,
   UtensilsCrossed
@@ -12,6 +13,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import type { DiningPlanDto, GroupSummaryDto } from '@squadchoice/shared';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
   AlertBanner,
@@ -42,6 +44,7 @@ function formatPlanStatusLabel(status: DiningPlanDto['status']): {
 
 export function SquadDineDashboardPage() {
   const { status } = useAuth();
+  const { activeGroupId, setActiveGroupId } = useActiveGroup();
   const navigate = useNavigate();
   const groupSelectId = useId();
 
@@ -59,11 +62,18 @@ export function SquadDineDashboardPage() {
         apiClient.groups.list(signal),
         apiClient.dine.listMyPlans(signal)
       ]);
-      setGroups(groupRes.groups);
-      setPlans(planRes.plans);
-      const hostGroup = groupRes.groups.find((g) => g.role === 'HOST') ?? groupRes.groups[0];
-      if (hostGroup) {
-        setSelectedGroupId((prev) => prev || hostGroup.id);
+      const groupList = Array.isArray(groupRes?.groups) ? groupRes.groups : [];
+      const planList = Array.isArray(planRes?.plans) ? planRes.plans : [];
+      setGroups(groupList);
+      setPlans(planList);
+      const preferred =
+        (activeGroupId ? groupList.find((g) => g.id === activeGroupId) : undefined) ??
+        groupList.find((g) => g.role === 'HOST') ??
+        groupList[0];
+      if (preferred) {
+        setSelectedGroupId((prev) =>
+          prev && groupList.some((g) => g.id === prev) ? prev : preferred.id
+        );
       }
     } catch (err) {
       if (signal?.aborted) return;
@@ -75,7 +85,7 @@ export function SquadDineDashboardPage() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [activeGroupId]);
 
   useEffect(() => {
     if (status !== 'authenticated') return;
@@ -177,7 +187,15 @@ export function SquadDineDashboardPage() {
           </Card>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-            {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}
+            {error ? (
+              <AlertBanner tone="error" title="Could not load SquadDine workspace">
+                <p style={{ margin: '0 0 var(--space-2)' }}>{error}</p>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadWorkspace()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              </AlertBanner>
+            ) : null}
 
             <Card elevated style={{ gap: 'var(--space-4)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
@@ -203,7 +221,10 @@ export function SquadDineDashboardPage() {
                       id={groupSelectId}
                       className="sc-dine-select"
                       value={selectedGroupId}
-                      onChange={(e) => setSelectedGroupId(e.target.value)}
+                      onChange={(e) => {
+                        setSelectedGroupId(e.target.value);
+                        setActiveGroupId(e.target.value || null);
+                      }}
                     >
                       {groups.map((g) => (
                         <option key={g.id} value={g.id}>
@@ -232,10 +253,15 @@ export function SquadDineDashboardPage() {
                     )}
 
                     {selectedGroup ? (
-                      <Button to={`/groups/${selectedGroup.id}/preferences`} variant="secondary">
-                        <Sparkles size={15} aria-hidden="true" />
-                        My Preferences
-                      </Button>
+                      <>
+                        <Button to={`/groups/${selectedGroup.id}/preferences`} variant="secondary">
+                          <Sparkles size={15} aria-hidden="true" />
+                          My Preferences
+                        </Button>
+                        <Button to={`/groups/${selectedGroup.id}`} variant="ghost">
+                          Group Dashboard
+                        </Button>
+                      </>
                     ) : null}
                   </div>
                 </div>

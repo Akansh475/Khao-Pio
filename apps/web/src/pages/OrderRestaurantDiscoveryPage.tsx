@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { ArrowLeft, Plus, RotateCcw, Search, Utensils } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { ArrowLeft, Plus, RefreshCw, RotateCcw, Search, Utensils } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CUISINE_OPTIONS,
   type RestaurantDto,
@@ -9,18 +9,23 @@ import {
 } from '@squadchoice/shared';
 import { MenuItemCard } from '../components/order/MenuItemCard';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import { AlertBanner, Badge, Button, Card, Container, FormField } from '../components/ui';
 import './SquadOrderPages.css';
 
 export function OrderRestaurantDiscoveryPage() {
   const { status } = useAuth();
+  const { activeGroupId } = useActiveGroup();
+  const [searchParams] = useSearchParams();
+  const queryGroupId = searchParams.get('groupId');
+  const targetGroupId = queryGroupId || activeGroupId || null;
   const navigate = useNavigate();
   const cuisineId = useId();
 
-  const [query, setQuery] = useState('');
-  const [cuisine, setCuisine] = useState('');
-  const [maxBudget, setMaxBudget] = useState('');
+  const [query, setQuery] = useState(searchParams.get('query') ?? '');
+  const [cuisine, setCuisine] = useState(searchParams.get('cuisine') ?? '');
+  const [maxBudget, setMaxBudget] = useState(searchParams.get('maxBudget') ?? '');
   const [restaurants, setRestaurants] = useState<RestaurantDto[]>([]);
   const [provider, setProvider] = useState<RestaurantProviderMetaDto | null>(null);
   const [previewMenu, setPreviewMenu] = useState<RestaurantMenuDto | null>(null);
@@ -96,10 +101,17 @@ export function OrderRestaurantDiscoveryPage() {
     <section className="sc-order-page" aria-labelledby="order-discover-heading">
       <Container>
         <div className="sc-order-top">
-          <Button to="/order" variant="ghost" size="sm">
-            <ArrowLeft size={16} aria-hidden="true" />
-            Back to SquadOrder
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button to="/order" variant="ghost" size="sm">
+              <ArrowLeft size={16} aria-hidden="true" />
+              Back to SquadOrder
+            </Button>
+            {targetGroupId ? (
+              <Button to={`/groups/${targetGroupId}`} variant="ghost" size="sm">
+                Group Dashboard
+              </Button>
+            ) : null}
+          </div>
           {provider ? (
             <Badge tone={provider.mode === 'live' ? 'sage' : provider.mode === 'demo' ? 'amber' : 'coral'}>
               {provider.mode === 'live' ? 'Live Provider' : provider.mode === 'demo' ? 'Demo Restaurants & Menus' : 'Provider Unavailable'}
@@ -179,7 +191,15 @@ export function OrderRestaurantDiscoveryPage() {
           </div>
         </Card>
 
-        {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}
+        {error ? (
+          <AlertBanner tone="error" title="Could not discover restaurants">
+            <p style={{ margin: '0 0 var(--space-2)' }}>{error}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void runSearch()}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Retry
+            </Button>
+          </AlertBanner>
+        ) : null}
 
         {previewMenu ? (
           <Card elevated style={{ gap: 'var(--space-4)', marginBlockEnd: 'var(--space-6)' }}>
@@ -198,7 +218,11 @@ export function OrderRestaurantDiscoveryPage() {
                     variant="primary"
                     size="sm"
                     onClick={() =>
-                      navigate(`/order/new?restaurantId=${encodeURIComponent(previewMenu.restaurant.id)}`)
+                      navigate(
+                        targetGroupId
+                          ? `/groups/${targetGroupId}/order/new?restaurantId=${encodeURIComponent(previewMenu.restaurant.id)}`
+                          : `/order/new?restaurantId=${encodeURIComponent(previewMenu.restaurant.id)}`
+                      )
                     }
                   >
                     <Plus size={15} aria-hidden="true" />
@@ -269,7 +293,13 @@ export function OrderRestaurantDiscoveryPage() {
                       type="button"
                       variant="primary"
                       size="sm"
-                      onClick={() => navigate(`/order/new?restaurantId=${encodeURIComponent(r.id)}`)}
+                      onClick={() =>
+                        navigate(
+                          targetGroupId
+                            ? `/groups/${targetGroupId}/order/new?restaurantId=${encodeURIComponent(r.id)}`
+                            : `/order/new?restaurantId=${encodeURIComponent(r.id)}`
+                        )
+                      }
                     >
                       <Plus size={14} aria-hidden="true" />
                       Start Order Here

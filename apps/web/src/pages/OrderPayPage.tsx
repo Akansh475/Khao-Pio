@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Receipt } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Receipt, RefreshCw } from 'lucide-react';
 import {
   PAYMENT_STRATEGY_OPTIONS,
   type GroupOrderDto,
@@ -12,12 +12,14 @@ import { PaymentSessionStatusBadge } from '../components/pay/PaymentStatusBadge'
 import { formatStrategyLabel } from '../components/pay/payFormat';
 import { AlertBanner, Badge, Button, Card, Container } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import './SquadPayPages.css';
 
 export function OrderPayPage() {
   const { orderId = '' } = useParams<{ orderId: string }>();
   const { user, status } = useAuth();
+  const { setActiveGroupId } = useActiveGroup();
   const navigate = useNavigate();
   const expiryId = useId();
 
@@ -39,8 +41,11 @@ export function OrderPayPage() {
         const res = await apiClient.pay.getOrderPayment(orderId, signal);
         setOrder(res.order);
         setSession(res.session);
-        const groupRes = await apiClient.groups.getDetail(res.order.groupId, signal);
-        setMyGroupRole(groupRes.group.currentUserRole);
+        setActiveGroupId(res.order.groupId);
+        const groupRes = await apiClient.groups
+          .getDetail(res.order.groupId, signal)
+          .catch(() => null);
+        if (groupRes) setMyGroupRole(groupRes.group.currentUserRole);
       } catch (err) {
         if (signal?.aborted) return;
         setError(
@@ -52,7 +57,7 @@ export function OrderPayPage() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [orderId]
+    [orderId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -117,10 +122,17 @@ export function OrderPayPage() {
     <section className="sc-pay-page" aria-labelledby="order-pay-heading">
       <Container>
         <div className="sc-pay-top">
-          <Button to="/pay" variant="secondary" size="sm">
-            <ArrowLeft size={15} aria-hidden="true" />
-            Back to SquadPay
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button to="/pay" variant="secondary" size="sm">
+              <ArrowLeft size={15} aria-hidden="true" />
+              Back to SquadPay
+            </Button>
+            {order ? (
+              <Button to={`/groups/${order.groupId}`} variant="ghost" size="sm">
+                {order.groupName} Dashboard
+              </Button>
+            ) : null}
+          </div>
           {order ? (
             <Button to={`/order/${order.id}`} variant="secondary" size="sm">
               Back to Group Order
@@ -135,7 +147,13 @@ export function OrderPayPage() {
             <p className="sc-text-muted">Loading order snapshot…</p>
           </Card>
         ) : error && !order ? (
-          <AlertBanner tone="error">{error}</AlertBanner>
+          <AlertBanner tone="error" title="Could not load order payment details">
+            <p style={{ margin: '0 0 var(--space-3)' }}>{error}</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => void loadOrderPay()}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Retry
+            </Button>
+          </AlertBanner>
         ) : order ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}

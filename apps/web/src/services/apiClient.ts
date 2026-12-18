@@ -86,6 +86,21 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+type UnauthorizedHandler = () => void;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+const AUTH_EXEMPT_401_PATHS = new Set([
+  '/auth/me',
+  '/auth/login',
+  '/auth/register',
+  '/auth/logout'
+]);
+
 async function fetchJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const baseUrl = webEnv.apiBaseUrl.replace(/\/$/, '');
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -114,6 +129,9 @@ async function fetchJson<T>(path: string, options: RequestOptions = {}): Promise
   }
 
   if (!response.ok || !payload || !payload.success || payload.data === null) {
+    if (response.status === 401 && !AUTH_EXEMPT_401_PATHS.has(normalizedPath)) {
+      unauthorizedHandler?.();
+    }
     const message =
       payload?.error?.message || `API request failed with status ${response.status}`;
     const code = payload?.error?.code || 'API_ERROR';

@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import type { GroupRole, PaymentSessionDto } from '@squadchoice/shared';
 import { Badge, Button, Card } from '../ui';
 import { useAuth } from '../../context/AuthContext';
+import { useActiveGroup } from '../../context/GroupContext';
 import { apiClient, ApiClientError } from '../../services/apiClient';
 import { DemoPaymentBanner } from './DemoPaymentBanner';
 import { PaymentSessionStatusBadge } from './PaymentStatusBadge';
@@ -10,6 +11,7 @@ import { formatCents, formatStrategyLabel } from './payFormat';
 
 export function usePaymentSession(sessionId: string) {
   const { user, status } = useAuth();
+  const { setActiveGroupId } = useActiveGroup();
   const [session, setSession] = useState<PaymentSessionDto | null>(null);
   const [myRole, setMyRole] = useState<GroupRole | null>(null);
   const [loading, setLoading] = useState(true);
@@ -23,8 +25,11 @@ export function usePaymentSession(sessionId: string) {
       try {
         const res = await apiClient.pay.getSession(sessionId, signal);
         setSession(res.session);
-        const groupRes = await apiClient.groups.getDetail(res.session.groupId, signal);
-        setMyRole(groupRes.group.currentUserRole);
+        setActiveGroupId(res.session.groupId);
+        const groupRes = await apiClient.groups
+          .getDetail(res.session.groupId, signal)
+          .catch(() => null);
+        if (groupRes) setMyRole(groupRes.group.currentUserRole);
       } catch (err) {
         if (signal?.aborted) return;
         setError(
@@ -36,7 +41,7 @@ export function usePaymentSession(sessionId: string) {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [sessionId]
+    [sessionId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -97,10 +102,15 @@ export function SessionNavHeader({
   return (
     <>
       <div className="sc-pay-top">
-        <Button to="/pay" variant="secondary" size="sm">
-          <ArrowLeft size={15} aria-hidden="true" />
-          SquadPay Dashboard
-        </Button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+          <Button to="/pay" variant="secondary" size="sm">
+            <ArrowLeft size={15} aria-hidden="true" />
+            SquadPay Dashboard
+          </Button>
+          <Button to={`/groups/${session.groupId}`} variant="ghost" size="sm">
+            {session.groupName} Dashboard
+          </Button>
+        </div>
         <Button to={`/order/${session.orderId}`} variant="secondary" size="sm">
           View Group Order
         </Button>

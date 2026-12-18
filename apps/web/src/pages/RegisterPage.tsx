@@ -8,6 +8,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ApiClientError } from '../services/apiClient';
+import { getSafeRedirectTarget } from '../utils/navigation';
 import {
   AlertBanner,
   Badge,
@@ -45,7 +46,7 @@ export function RegisterPage() {
 
   const searchParams = new URLSearchParams(location.search);
   const redirectTarget = searchParams.get('redirect');
-  const safeRedirect = redirectTarget && redirectTarget.startsWith('/') ? redirectTarget : '/groups';
+  const safeRedirect = getSafeRedirectTarget(location.search, '/groups');
 
   const validate = (): RegisterErrors => {
     const errors: RegisterErrors = {};

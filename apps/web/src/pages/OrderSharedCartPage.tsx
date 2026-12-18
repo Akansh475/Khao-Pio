@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Calculator, Lock, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { ArrowLeft, Calculator, Lock, Minus, Plus, RefreshCw, ShoppingBag, Trash2 } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import type { GroupDetailDto, GroupOrderDto } from '@squadchoice/shared';
 import { OrderCostBreakdownCard } from '../components/order/OrderCostBreakdownCard';
@@ -97,7 +97,15 @@ export function OrderSharedCartPage() {
             Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error ?? 'Shared cart unavailable.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load shared cart">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{error ?? 'Shared cart unavailable.'}</p>
+              {orderId ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadCart()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
           </div>
         </Container>
       </section>
@@ -111,10 +119,15 @@ export function OrderSharedCartPage() {
     <section className="sc-order-page" aria-labelledby="shared-cart-heading">
       <Container>
         <div className="sc-order-top">
-          <Button to={`/order/${order.id}`} variant="ghost" size="sm">
-            <ArrowLeft size={16} aria-hidden="true" />
-            Back to {order.title}
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button to={`/order/${order.id}`} variant="ghost" size="sm">
+              <ArrowLeft size={16} aria-hidden="true" />
+              Back to {order.title}
+            </Button>
+            <Button to={`/groups/${order.groupId}`} variant="ghost" size="sm">
+              {order.groupName}
+            </Button>
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
             <OrderStatusBadge status={order.status} />
             <Button to={`/order/${order.id}/menu`} variant="secondary" size="sm">

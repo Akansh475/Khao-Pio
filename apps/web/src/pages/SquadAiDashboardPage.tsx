@@ -3,17 +3,23 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Compass,
+  RefreshCw,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  UtensilsCrossed,
   Vote
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type {
   GroupPreferenceSummaryDto,
+  OrderAiRecommendationResultDto,
   RecommendationEcosystem,
   RecommendationSessionDto
 } from '@squadchoice/shared';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
@@ -38,11 +44,13 @@ const ECOSYSTEM_OPTIONS: ReadonlyArray<{
 export function SquadAiDashboardPage() {
   const { groupId } = useParams<{ groupId: string }>();
   const { user } = useAuth();
+  const { setActiveGroupId } = useActiveGroup();
   const { notify } = useToast();
   const navigate = useNavigate();
 
   const [summary, setSummary] = useState<GroupPreferenceSummaryDto | null>(null);
   const [sessions, setSessions] = useState<RecommendationSessionDto[]>([]);
+  const [orderRecs, setOrderRecs] = useState<OrderAiRecommendationResultDto | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [ecosystem, setEcosystem] = useState<RecommendationEcosystem>('shared');
 
@@ -56,15 +64,21 @@ export function SquadAiDashboardPage() {
       if (!groupId) return;
       setLoading(true);
       setError(null);
+      setActiveGroupId(groupId);
       try {
-        const [prefRes, recRes] = await Promise.all([
+        const [prefRes, recRes, orderRecRes] = await Promise.all([
           apiClient.squadAi.getPreferences(groupId, signal),
-          apiClient.squadAi.listRecommendations(groupId, signal)
+          apiClient.squadAi.listRecommendations(groupId, signal),
+          apiClient.order.getGroupRestaurantRecommendations(groupId, signal).catch(() => null)
         ]);
         setSummary(prefRes.summary);
-        setSessions(recRes.sessions);
-        if (recRes.sessions.length > 0) {
-          setActiveSessionId((prev) => prev ?? recRes.sessions[0].id);
+        const recSessions = Array.isArray(recRes?.sessions) ? recRes.sessions : [];
+        setSessions(recSessions);
+        if (orderRecRes?.recommendations) {
+          setOrderRecs(orderRecRes.recommendations);
+        }
+        if (recSessions.length > 0) {
+          setActiveSessionId((prev) => prev ?? recSessions[0].id);
         }
       } catch (err) {
         if (signal?.aborted) return;
@@ -79,7 +93,7 @@ export function SquadAiDashboardPage() {
         }
       }
     },
-    [groupId]
+    [groupId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -167,7 +181,13 @@ export function SquadAiDashboardPage() {
             Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load SquadAI dashboard">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{error}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void loadDashboard()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+            </AlertBanner>
           </div>
         </Container>
       </section>
@@ -535,7 +555,81 @@ export function SquadAiDashboardPage() {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)', paddingBlockStart: 'var(--space-3)', borderBlockStart: '1px solid var(--border-subtle)' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                      {(() => {
+                        const effectiveCap = summary.hardConstraints.effectiveMaxBudgetPerPerson;
+                        const dineQs = new URLSearchParams({
+                          cuisine: item.cuisine,
+                          budget: String(effectiveCap),
+                          recSessionId: activeSession.id,
+                          recTitle: item.title
+                        }).toString();
+                        const discoverQs = new URLSearchParams({
+                          groupId,
+                          cuisine: item.cuisine,
+                          maxBudget: String(effectiveCap),
+                          ...(summary.hardConstraints.dietaryFloor !== 'omnivore'
+                            ? { dietaryStyle: summary.hardConstraints.dietaryFloor }
+                            : {}),
+                          ...(summary.hardConstraints.allergies.length > 0
+                            ? { excludedAllergens: summary.hardConstraints.allergies.join(',') }
+                            : {})
+                        }).toString();
+                        const matchedRestaurant = orderRecs?.restaurantRecommendations.find(
+                          (rec) =>
+                            rec.restaurant.cuisine.toLowerCase() === item.cuisine.toLowerCase()
+                        );
+                        const orderDiscoverQs = new URLSearchParams({
+                          groupId,
+                          cuisine: item.cuisine,
+                          maxBudget: String(effectiveCap)
+                        }).toString();
+
+                        return (
+                          <>
+                            {isHost ? (
+                              <Button
+                                to={`/groups/${groupId}/dine/new?${dineQs}`}
+                                variant="primary"
+                                size="sm"
+                              >
+                                <UtensilsCrossed size={14} aria-hidden="true" />
+                                Plan in SquadDine
+                              </Button>
+                            ) : null}
+                            <Button
+                              to={`/dine/discover?${discoverQs}`}
+                              variant="secondary"
+                              size="sm"
+                            >
+                              <Compass size={14} aria-hidden="true" />
+                              Discover Venues
+                            </Button>
+                            {isHost && matchedRestaurant ? (
+                              <Button
+                                to={`/groups/${groupId}/order/new?restaurantId=${encodeURIComponent(matchedRestaurant.restaurant.id)}&recSessionId=${encodeURIComponent(activeSession.id)}`}
+                                variant="secondary"
+                                size="sm"
+                              >
+                                <ShoppingBag size={14} aria-hidden="true" />
+                                Order from {matchedRestaurant.restaurant.name}
+                              </Button>
+                            ) : (
+                              <Button
+                                to={`/order/discover?${orderDiscoverQs}`}
+                                variant="ghost"
+                                size="sm"
+                              >
+                                <ShoppingBag size={14} aria-hidden="true" />
+                                Order Menus
+                              </Button>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+
                     <Link
                       to={`/groups/${groupId}/ai/recommendations/${activeSession.id}`}
                       style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--accent-primary)' }}
@@ -548,6 +642,66 @@ export function SquadAiDashboardPage() {
             </div>
           )}
         </div>
+
+        {orderRecs && orderRecs.restaurantRecommendations.length > 0 ? (
+          <div style={{ marginBlockEnd: 'var(--space-8)' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)', marginBlockEnd: 'var(--space-4)' }}>
+              <div>
+                <h2 style={{ margin: 0 }}>Constraint-Verified Venue Matches</h2>
+                <p style={{ margin: '0.25rem 0 0', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+                  Restaurants verified against {summary.groupName}&apos;s allergies, dietary floor, and $
+                  {summary.hardConstraints.effectiveMaxBudgetPerPerson}/person ceiling.
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: 'var(--space-4)', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 19rem), 1fr))' }}>
+              {orderRecs.restaurantRecommendations.slice(0, 3).map((rec) => (
+                <Card key={rec.restaurant.id} elevated style={{ gap: 'var(--space-3)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)' }}>
+                    <Badge tone="sage">{rec.compatibilityScore}% Match</Badge>
+                    <Badge tone="neutral">{rec.restaurant.cuisine}</Badge>
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0 }}>{rec.restaurant.name}</h3>
+                    <p style={{ margin: '0.25rem 0 0', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                      ~${rec.restaurant.estimatedPricePerPerson}/person • {rec.reasons[0] ?? 'Safe for group constraints'}
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', marginTop: 'auto' }}>
+                    {isHost ? (
+                      <Button
+                        to={`/groups/${groupId}/order/new?restaurantId=${encodeURIComponent(rec.restaurant.id)}`}
+                        variant="primary"
+                        size="sm"
+                      >
+                        <ShoppingBag size={14} aria-hidden="true" />
+                        Start SquadOrder
+                      </Button>
+                    ) : null}
+                    {isHost ? (
+                      <Button
+                        to={`/groups/${groupId}/dine/new?cuisine=${encodeURIComponent(rec.restaurant.cuisine)}&budget=${summary.hardConstraints.effectiveMaxBudgetPerPerson}&recTitle=${encodeURIComponent(rec.restaurant.name)}`}
+                        variant="secondary"
+                        size="sm"
+                      >
+                        <UtensilsCrossed size={14} aria-hidden="true" />
+                        Plan SquadDine
+                      </Button>
+                    ) : null}
+                    <Button
+                      to={`/dine/restaurants/${encodeURIComponent(rec.restaurant.id)}?groupId=${groupId}`}
+                      variant="ghost"
+                      size="sm"
+                    >
+                      Details
+                    </Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         <div>
           <h2 style={{ marginBlockEnd: 'var(--space-4)' }}>Individual Member Summaries</h2>

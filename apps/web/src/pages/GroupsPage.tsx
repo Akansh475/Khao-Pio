@@ -2,13 +2,19 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   Copy,
+  CreditCard,
   KeyRound,
   PlusCircle,
-  Users
+  RefreshCw,
+  ShoppingBag,
+  Sparkles,
+  Users,
+  UtensilsCrossed
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { GroupSummaryDto } from '@squadchoice/shared';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
@@ -24,6 +30,7 @@ import './GroupsPage.css';
 
 export function GroupsPage() {
   const { user } = useAuth();
+  const { activeGroupId, setActiveGroupId, refreshGroups } = useActiveGroup();
   const { notify } = useToast();
   const navigate = useNavigate();
 
@@ -48,7 +55,8 @@ export function GroupsPage() {
     setLoadError(null);
     try {
       const response = await apiClient.groups.list(signal);
-      setGroups(response.groups);
+      const list = Array.isArray(response?.groups) ? response.groups : [];
+      setGroups(list);
     } catch (err) {
       if (signal?.aborted) return;
       const message =
@@ -89,6 +97,8 @@ export function GroupsPage() {
         description: groupDescription.trim(),
         maxBudgetPerPerson: parsedBudget
       });
+      setActiveGroupId(group.id);
+      void refreshGroups();
       notify(`Created "${group.name}"!`, 'success');
       navigate(`/groups/${group.id}`);
     } catch (err) {
@@ -112,6 +122,8 @@ export function GroupsPage() {
     setJoining(true);
     try {
       const { group } = await apiClient.groups.join({ code: inviteCode.trim() });
+      setActiveGroupId(group.id);
+      void refreshGroups();
       notify(`Joined "${group.name}"!`, 'success');
       navigate(`/groups/${group.id}`);
     } catch (err) {
@@ -241,13 +253,23 @@ export function GroupsPage() {
 
         <h2 style={{ marginBlockEnd: 'var(--space-4)' }}>Active Memberships</h2>
 
-        {loadError ? <AlertBanner tone="error">{loadError}</AlertBanner> : null}
+        {loadError ? (
+          <div style={{ marginBlockEnd: 'var(--space-4)' }}>
+            <AlertBanner tone="error" title="Could not load groups">
+              <p style={{ margin: '0 0 var(--space-2)' }}>{loadError}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void loadGroups()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+            </AlertBanner>
+          </div>
+        ) : null}
 
         {loading ? (
           <Card>
             <p style={{ color: 'var(--text-secondary)' }}>Loading your groups…</p>
           </Card>
-        ) : groups.length === 0 ? (
+        ) : loadError && groups.length === 0 ? null : groups.length === 0 ? (
           <Card className="sc-empty-state">
             <Users size={28} aria-hidden="true" style={{ color: 'var(--text-muted)' }} />
             <h3>No groups yet</h3>
@@ -258,69 +280,135 @@ export function GroupsPage() {
           </Card>
         ) : (
           <div className="sc-groups-list">
-            {groups.map((group) => (
-              <Card key={group.id} interactive className="sc-group-card">
-                <div className="sc-group-card__top">
-                  <div className="sc-group-card__head">
-                    <Badge tone={group.role === 'HOST' ? 'coral' : 'cobalt'}>
-                      {group.role}
-                    </Badge>
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                      {group.memberCount} {group.memberCount === 1 ? 'member' : 'members'}
-                    </span>
+            {groups.map((group) => {
+              const isActive = activeGroupId === group.id;
+              return (
+                <Card key={group.id} interactive className="sc-group-card">
+                  <div className="sc-group-card__top">
+                    <div className="sc-group-card__head">
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                        <Badge tone={group.role === 'HOST' ? 'coral' : 'cobalt'}>
+                          {group.role}
+                        </Badge>
+                        {isActive ? <Badge tone="sage">Active Squad</Badge> : null}
+                      </div>
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                        {group.memberCount} {group.memberCount === 1 ? 'member' : 'members'}
+                      </span>
+                    </div>
+
+                    <div>
+                      <h3>{group.name}</h3>
+                      {group.description ? (
+                        <p
+                          style={{
+                            color: 'var(--text-secondary)',
+                            fontSize: 'var(--text-sm)',
+                            marginBlockStart: 'var(--space-1)'
+                          }}
+                        >
+                          {group.description}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="sc-group-card__meta">
+                      <span>
+                        Max budget: <strong>${group.maxBudgetPerPerson}</strong> / person
+                      </span>
+                    </div>
+
+                    <div className="sc-group-card__host">
+                      <Avatar
+                        name={group.host.fullName}
+                        avatarUrl={group.host.avatarUrl}
+                        size="sm"
+                      />
+                      <span>Host: {group.host.fullName}</span>
+                    </div>
                   </div>
 
-                  <div>
-                    <h3>{group.name}</h3>
-                    {group.description ? (
-                      <p
-                        style={{
-                          color: 'var(--text-secondary)',
-                          fontSize: 'var(--text-sm)',
-                          marginBlockStart: 'var(--space-1)'
-                        }}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                    <div className="sc-group-card__footer">
+                      <Button
+                        to={`/groups/${group.id}`}
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setActiveGroupId(group.id)}
                       >
-                        {group.description}
-                      </p>
-                    ) : null}
+                        Open Dashboard
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </Button>
+
+                      {!isActive ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setActiveGroupId(group.id);
+                            notify(`Active squad switched to "${group.name}".`, 'info');
+                          }}
+                        >
+                          Set Active
+                        </Button>
+                      ) : null}
+
+                      {group.activeInvitationCode ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => copyInviteLink(group.activeInvitationCode!)}
+                        >
+                          <Copy size={14} aria-hidden="true" />
+                          Copy Invite
+                        </Button>
+                      ) : null}
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', paddingBlockStart: 'var(--space-2)', borderBlockStart: '1px solid var(--border-subtle)' }}>
+                      <Button
+                        to={`/groups/${group.id}/ai`}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setActiveGroupId(group.id)}
+                      >
+                        <Sparkles size={13} aria-hidden="true" />
+                        SquadAI
+                      </Button>
+                      <Button
+                        to={group.role === 'HOST' ? `/groups/${group.id}/dine/new` : '/dine'}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setActiveGroupId(group.id)}
+                      >
+                        <UtensilsCrossed size={13} aria-hidden="true" />
+                        SquadDine
+                      </Button>
+                      <Button
+                        to={group.role === 'HOST' ? `/groups/${group.id}/order/new` : '/order'}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setActiveGroupId(group.id)}
+                      >
+                        <ShoppingBag size={13} aria-hidden="true" />
+                        SquadOrder
+                      </Button>
+                      <Button
+                        to="/pay"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setActiveGroupId(group.id)}
+                      >
+                        <CreditCard size={13} aria-hidden="true" />
+                        SquadPay
+                      </Button>
+                    </div>
                   </div>
-
-                  <div className="sc-group-card__meta">
-                    <span>
-                      Max budget: <strong>${group.maxBudgetPerPerson}</strong> / person
-                    </span>
-                  </div>
-
-                  <div className="sc-group-card__host">
-                    <Avatar
-                      name={group.host.fullName}
-                      avatarUrl={group.host.avatarUrl}
-                      size="sm"
-                    />
-                    <span>Host: {group.host.fullName}</span>
-                  </div>
-                </div>
-
-                <div className="sc-group-card__footer">
-                  <Button to={`/groups/${group.id}`} variant="primary" size="sm">
-                    Open Dashboard
-                    <ArrowRight size={14} aria-hidden="true" />
-                  </Button>
-
-                  {group.activeInvitationCode ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => copyInviteLink(group.activeInvitationCode!)}
-                    >
-                      <Copy size={14} aria-hidden="true" />
-                      Copy Invite
-                    </Button>
-                  ) : null}
-                </div>
-              </Card>
-            ))}
+                </Card>
+              );
+            })}
           </div>
         )}
       </Container>

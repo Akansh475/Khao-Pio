@@ -16,11 +16,13 @@ import { PaymentSessionStatusBadge } from '../components/pay/PaymentStatusBadge'
 import { formatCents, formatStrategyLabel } from '../components/pay/payFormat';
 import { AlertBanner, Badge, Button, Card, Container } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import './SquadPayPages.css';
 
 export function SquadPayDashboardPage() {
   const { user, status } = useAuth();
+  const { activeGroup } = useActiveGroup();
   const [sessions, setSessions] = useState<PaymentSessionDto[]>([]);
   const [orders, setOrders] = useState<GroupOrderDto[]>([]);
   const [loading, setLoading] = useState(false);
@@ -34,8 +36,8 @@ export function SquadPayDashboardPage() {
         apiClient.pay.listMySessions(signal),
         apiClient.order.listMyOrders(signal)
       ]);
-      setSessions(payRes.sessions);
-      setOrders(orderRes.orders);
+      setSessions(Array.isArray(payRes?.sessions) ? payRes.sessions : []);
+      setOrders(Array.isArray(orderRes?.orders) ? orderRes.orders : []);
     } catch (err) {
       if (signal?.aborted) return;
       setError(
@@ -122,6 +124,11 @@ export function SquadPayDashboardPage() {
               </p>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              {status === 'authenticated' && activeGroup ? (
+                <Button to={`/groups/${activeGroup.id}`} variant="ghost" size="md">
+                  {activeGroup.name} Dashboard
+                </Button>
+              ) : null}
               <Button to="/order" variant="secondary" size="md">
                 View SquadOrder Orders
               </Button>
@@ -149,7 +156,15 @@ export function SquadPayDashboardPage() {
           </Card>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-            {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}
+            {error ? (
+              <AlertBanner tone="error" title="Could not load SquadPay workspace">
+                <p style={{ margin: '0 0 var(--space-2)' }}>{error}</p>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadWorkspace()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              </AlertBanner>
+            ) : null}
 
             <div className="sc-pay-kpi-grid" aria-label="SquadPay summary metrics">
               <Card>

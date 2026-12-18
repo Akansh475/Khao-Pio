@@ -4,6 +4,7 @@ import {
   Clock,
   Compass,
   Plus,
+  RefreshCw,
   ShoppingBag,
   Truck,
   Users
@@ -11,12 +12,14 @@ import {
 import type { GroupOrderDto, GroupSummaryDto } from '@squadchoice/shared';
 import { OrderStatusBadge } from '../components/order/OrderStatusBadge';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import { AlertBanner, Badge, Button, Card, Container } from '../components/ui';
 import './SquadOrderPages.css';
 
 export function SquadOrderDashboardPage() {
   const { user, status } = useAuth();
+  const { activeGroup } = useActiveGroup();
   const [groups, setGroups] = useState<GroupSummaryDto[]>([]);
   const [orders, setOrders] = useState<GroupOrderDto[]>([]);
   const [loading, setLoading] = useState(false);
@@ -30,8 +33,8 @@ export function SquadOrderDashboardPage() {
         apiClient.groups.list(signal),
         apiClient.order.listMyOrders(signal)
       ]);
-      setGroups(groupRes.groups);
-      setOrders(orderRes.orders);
+      setGroups(Array.isArray(groupRes?.groups) ? groupRes.groups : []);
+      setOrders(Array.isArray(orderRes?.orders) ? orderRes.orders : []);
     } catch (err) {
       if (signal?.aborted) return;
       setError(
@@ -93,8 +96,21 @@ export function SquadOrderDashboardPage() {
                 <Compass size={16} aria-hidden="true" />
                 Browse Restaurants &amp; Menus
               </Button>
+              {status === 'authenticated' && activeGroup ? (
+                <Button to={`/groups/${activeGroup.id}`} variant="ghost" size="md">
+                  {activeGroup.name} Dashboard
+                </Button>
+              ) : null}
               {status === 'authenticated' && hasHostGroup ? (
-                <Button to="/order/new" variant="primary" size="md">
+                <Button
+                  to={
+                    activeGroup?.role === 'HOST'
+                      ? `/groups/${activeGroup.id}/order/new`
+                      : '/order/new'
+                  }
+                  variant="primary"
+                  size="md"
+                >
                   <Plus size={16} aria-hidden="true" />
                   Create Group Order
                 </Button>
@@ -127,7 +143,15 @@ export function SquadOrderDashboardPage() {
           </Card>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
-            {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}
+            {error ? (
+              <AlertBanner tone="error" title="Could not load SquadOrder workspace">
+                <p style={{ margin: '0 0 var(--space-2)' }}>{error}</p>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadWorkspace()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              </AlertBanner>
+            ) : null}
 
             <section aria-labelledby="active-orders-heading">
               <h2 id="active-orders-heading" style={{ marginBlockEnd: 'var(--space-4)' }}>

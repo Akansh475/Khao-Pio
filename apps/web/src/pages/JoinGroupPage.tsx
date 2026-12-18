@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, KeyRound } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, KeyRound, RefreshCw } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { InvitationPreviewDto } from '@squadchoice/shared';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
@@ -17,6 +18,7 @@ import './JoinGroupPage.css';
 export function JoinGroupPage() {
   const { code: routeCode } = useParams<{ code?: string }>();
   const navigate = useNavigate();
+  const { setActiveGroupId, refreshGroups } = useActiveGroup();
   const { notify } = useToast();
 
   const [codeInput, setCodeInput] = useState((routeCode ?? '').toUpperCase());
@@ -25,37 +27,38 @@ export function JoinGroupPage() {
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!routeCode) {
-      setLoadingPreview(false);
-      setPreview(null);
-      return;
-    }
-
-    const controller = new AbortController();
-    setLoadingPreview(true);
-    setError(null);
-
-    apiClient.invitations
-      .preview(routeCode, controller.signal)
-      .then((res) => {
+  const loadPreview = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!routeCode) {
+        setLoadingPreview(false);
+        setPreview(null);
+        return;
+      }
+      setLoadingPreview(true);
+      setError(null);
+      try {
+        const res = await apiClient.invitations.preview(routeCode, signal);
         setPreview(res.invitation);
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+      } catch (err: unknown) {
+        if (signal?.aborted) return;
         setPreview(null);
         setError(
           err instanceof ApiClientError ? err.message : 'Unable to load invitation details.'
         );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
+      } finally {
+        if (!signal?.aborted) {
           setLoadingPreview(false);
         }
-      });
+      }
+    },
+    [routeCode]
+  );
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadPreview(controller.signal);
     return () => controller.abort();
-  }, [routeCode]);
+  }, [loadPreview]);
 
   const handleJoin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -69,6 +72,8 @@ export function JoinGroupPage() {
     setJoining(true);
     try {
       const { group } = await apiClient.groups.join({ code: targetCode });
+      setActiveGroupId(group.id);
+      void refreshGroups();
       notify(`Joined "${group.name}"!`, 'success');
       navigate(`/groups/${group.id}`, { replace: true });
     } catch (err) {
@@ -98,7 +103,17 @@ export function JoinGroupPage() {
             </h1>
           </div>
 
-          {error ? <AlertBanner tone="error">{error}</AlertBanner> : null}
+          {error ? (
+            <AlertBanner tone="error">
+              <p style={{ margin: routeCode ? '0 0 var(--space-2)' : 0 }}>{error}</p>
+              {routeCode ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadPreview()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
+          ) : null}
 
           {loadingPreview ? (
             <p style={{ color: 'var(--text-secondary)' }}>Checking invitation code…</p>

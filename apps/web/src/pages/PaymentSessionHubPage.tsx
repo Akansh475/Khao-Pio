@@ -59,9 +59,16 @@ export function PaymentSessionHubPage() {
   };
 
   const handleSyncRefresh = async () => {
+    if (!session) return;
     setActionErr(null);
-    const res = session ? await apiClient.pay.getSession(session.id) : null;
-    if (res) setSession(res.session);
+    try {
+      const res = await apiClient.pay.getSession(session.id);
+      setSession(res.session);
+    } catch (err) {
+      setActionErr(
+        err instanceof ApiClientError ? err.message : 'Unable to refresh session status.'
+      );
+    }
   };
 
   return (
@@ -72,7 +79,18 @@ export function PaymentSessionHubPage() {
             <p className="sc-text-muted">Loading SquadPay session dashboard…</p>
           </Card>
         ) : error && !session ? (
-          <AlertBanner tone="error">{error}</AlertBanner>
+          <AlertBanner tone="error" title="Could not load payment session">
+            <p style={{ margin: '0 0 var(--space-3)' }}>{error}</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void reload()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+              <Button to="/pay" variant="ghost" size="sm">
+                Back to SquadPay
+              </Button>
+            </div>
+          </AlertBanner>
         ) : session ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             <SessionNavHeader

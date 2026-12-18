@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, Save, Sparkles, Vote } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Save, Sparkles, Vote } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import {
   AMBIENCE_PREFERENCE_OPTIONS,
@@ -13,6 +13,7 @@ import {
   type GroupPreferenceSummaryDto
 } from '@squadchoice/shared';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import {
@@ -30,6 +31,7 @@ import './GroupPreferencesPage.css';
 export function GroupPreferencesPage() {
   const { groupId } = useParams<{ groupId: string }>();
   const { user } = useAuth();
+  const { setActiveGroupId } = useActiveGroup();
   const { notify } = useToast();
 
   const [summary, setSummary] = useState<GroupPreferenceSummaryDto | null>(null);
@@ -70,34 +72,37 @@ export function GroupPreferencesPage() {
     [user?.id]
   );
 
-  useEffect(() => {
-    if (!groupId) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setLoadError(null);
-
-    apiClient.squadAi
-      .getPreferences(groupId, controller.signal)
-      .then((res) => {
+  const loadPreferences = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!groupId) return;
+      setLoading(true);
+      setLoadError(null);
+      setActiveGroupId(groupId);
+      try {
+        const res = await apiClient.squadAi.getPreferences(groupId, signal);
         setSummary(res.summary);
         hydrateOwnForm(res.summary);
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
+      } catch (err) {
+        if (signal?.aborted) return;
         setLoadError(
           err instanceof ApiClientError
             ? err.message
             : 'Unable to load group preferences.'
         );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
+      } finally {
+        if (!signal?.aborted) {
           setLoading(false);
         }
-      });
+      }
+    },
+    [groupId, hydrateOwnForm, setActiveGroupId]
+  );
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadPreferences(controller.signal);
     return () => controller.abort();
-  }, [groupId, hydrateOwnForm]);
+  }, [loadPreferences]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -160,7 +165,17 @@ export function GroupPreferencesPage() {
             Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{loadError ?? 'Preferences unavailable.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load group preferences">
+              <p style={{ margin: '0 0 var(--space-3)' }}>
+                {loadError ?? 'Preferences unavailable.'}
+              </p>
+              {groupId ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadPreferences()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
           </div>
         </Container>
       </section>

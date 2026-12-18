@@ -6,10 +6,13 @@ import {
   Clock,
   Leaf,
   MapPin,
+  RefreshCw,
+  ShoppingBag,
   Star,
-  Tag
+  Tag,
+  UtensilsCrossed
 } from 'lucide-react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import type {
   DiningCostEstimateDto,
   RestaurantDto,
@@ -17,6 +20,8 @@ import type {
 } from '@squadchoice/shared';
 import { CostEstimateCard } from '../components/dine/CostEstimateCard';
 import { ReservationHandoffCard } from '../components/dine/ReservationHandoffCard';
+import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import { AlertBanner, Badge, Button, Card, Container } from '../components/ui';
@@ -24,8 +29,15 @@ import './SquadDinePages.css';
 
 export function RestaurantDetailPage() {
   const { restaurantId } = useParams<{ restaurantId: string }>();
+  const [searchParams] = useSearchParams();
+  const groupId = searchParams.get('groupId');
+  const planId = searchParams.get('planId');
+  const { status } = useAuth();
+  const { activeGroup } = useActiveGroup();
   const { notify } = useToast();
   const partyInputId = useId();
+
+  const effectiveGroupId = groupId || activeGroup?.id || null;
 
   const [partySize, setPartySize] = useState(4);
   const [restaurant, setRestaurant] = useState<RestaurantDto | null>(null);
@@ -89,12 +101,33 @@ export function RestaurantDetailPage() {
     return (
       <section className="sc-dine-page">
         <Container narrow>
-          <Button to="/dine/discover" variant="ghost" size="sm">
+          <Button
+            to={
+              groupId && planId
+                ? `/groups/${groupId}/dine/${planId}`
+                : groupId
+                  ? `/groups/${groupId}`
+                  : '/dine/discover'
+            }
+            variant="ghost"
+            size="sm"
+          >
             <ArrowLeft size={16} aria-hidden="true" />
-            Back to Discovery
+            Back
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error ?? 'Restaurant not found.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load restaurant">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{error ?? 'Restaurant not found.'}</p>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void loadRestaurant(partySize)}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+            </AlertBanner>
           </div>
         </Container>
       </section>
@@ -105,13 +138,55 @@ export function RestaurantDetailPage() {
     <section className="sc-dine-page" aria-labelledby="restaurant-detail-title">
       <Container>
         <div className="sc-dine-top">
-          <Button to="/dine/discover" variant="ghost" size="sm">
-            <ArrowLeft size={16} aria-hidden="true" />
-            All Restaurants
-          </Button>
-          <Badge tone={restaurant.isDemoData ? 'amber' : 'sage'}>
-            {restaurant.sourceLabel}
-          </Badge>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button
+              to={
+                groupId && planId
+                  ? `/groups/${groupId}/dine/${planId}`
+                  : '/dine/discover'
+              }
+              variant="ghost"
+              size="sm"
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+              {groupId && planId ? 'Back to Dining Plan' : 'All Restaurants'}
+            </Button>
+            {groupId ? (
+              <Button to={`/groups/${groupId}`} variant="ghost" size="sm">
+                Group Dashboard
+              </Button>
+            ) : null}
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'center' }}>
+            {status === 'authenticated' ? (
+              <Button
+                to={
+                  effectiveGroupId
+                    ? `/groups/${effectiveGroupId}/order/new?restaurantId=${encodeURIComponent(restaurant.id)}${planId ? `&diningPlanId=${encodeURIComponent(planId)}` : ''}`
+                    : `/order/new?restaurantId=${encodeURIComponent(restaurant.id)}`
+                }
+                variant="primary"
+                size="sm"
+              >
+                <ShoppingBag size={14} aria-hidden="true" />
+                Start SquadOrder
+              </Button>
+            ) : null}
+            {status === 'authenticated' && effectiveGroupId && !planId ? (
+              <Button
+                to={`/groups/${effectiveGroupId}/dine/new?cuisine=${encodeURIComponent(restaurant.cuisine)}&recTitle=${encodeURIComponent(restaurant.name)}`}
+                variant="secondary"
+                size="sm"
+              >
+                <UtensilsCrossed size={14} aria-hidden="true" />
+                Plan in SquadDine
+              </Button>
+            ) : null}
+            <Badge tone={restaurant.isDemoData ? 'amber' : 'sage'}>
+              {restaurant.sourceLabel}
+            </Badge>
+          </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>

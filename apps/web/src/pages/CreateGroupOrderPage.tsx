@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, ShoppingBag, Sparkles } from 'lucide-react';
+import { ArrowLeft, RefreshCw, ShoppingBag, Sparkles } from 'lucide-react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type {
   GroupSummaryDto,
@@ -7,6 +7,7 @@ import type {
   OrderFulfillmentType,
   RestaurantDto
 } from '@squadchoice/shared';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import { AlertBanner, Badge, Button, Card, Container, FormField } from '../components/ui';
@@ -20,9 +21,12 @@ function toLocalDatetimeInputValue(date: Date): string {
 export function CreateGroupOrderPage() {
   const { groupId: routeGroupId } = useParams<{ groupId?: string }>();
   const [searchParams] = useSearchParams();
+  const queryGroupId = searchParams.get('groupId') ?? '';
   const initialRestaurantId = searchParams.get('restaurantId') ?? '';
   const diningPlanId = searchParams.get('diningPlanId') ?? '';
+  const recSessionId = searchParams.get('recSessionId') ?? '';
   const navigate = useNavigate();
+  const { activeGroupId, setActiveGroupId } = useActiveGroup();
   const { notify } = useToast();
 
   const groupSelectId = useId();
@@ -35,7 +39,7 @@ export function CreateGroupOrderPage() {
   const [restaurants, setRestaurants] = useState<RestaurantDto[]>([]);
   const [aiRecs, setAiRecs] = useState<OrderAiRecommendationResultDto | null>(null);
 
-  const [groupId, setGroupId] = useState(routeGroupId ?? '');
+  const [groupId, setGroupId] = useState(routeGroupId ?? queryGroupId);
   const [restaurantId, setRestaurantId] = useState(initialRestaurantId);
   const [title, setTitle] = useState('');
   const [orderDeadline, setOrderDeadline] = useState(() =>
@@ -48,6 +52,7 @@ export function CreateGroupOrderPage() {
   const [openImmediately, setOpenImmediately] = useState(true);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -55,30 +60,35 @@ export function CreateGroupOrderPage() {
   const loadInitial = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true);
+      setLoadError(null);
       try {
         const [groupRes, restRes] = await Promise.all([
           apiClient.groups.list(signal),
           apiClient.order.discoverRestaurants({}, signal)
         ]);
-        setGroups(groupRes.groups);
-        setRestaurants(restRes.restaurants);
+        const groupList = Array.isArray(groupRes?.groups) ? groupRes.groups : [];
+        const restList = Array.isArray(restRes?.restaurants) ? restRes.restaurants : [];
+        setGroups(groupList);
+        setRestaurants(restList);
 
+        const requestedGroupId = routeGroupId || queryGroupId || activeGroupId || '';
         const targetGroup =
-          groupRes.groups.find((g) => g.id === routeGroupId) ??
-          groupRes.groups.find((g) => g.role === 'HOST') ??
-          groupRes.groups[0];
+          groupList.find((g) => g.id === requestedGroupId) ??
+          groupList.find((g) => g.role === 'HOST') ??
+          groupList[0];
         if (targetGroup) {
           setGroupId(targetGroup.id);
+          setActiveGroupId(targetGroup.id);
           setTitle((prev) => prev || `${targetGroup.name} Lunch Order`);
           setMaxIndividualBudget((prev) => prev || String(targetGroup.maxBudgetPerPerson));
         }
 
-        if (!initialRestaurantId && restRes.restaurants[0]) {
-          setRestaurantId(restRes.restaurants[0].id);
+        if (!initialRestaurantId && restList[0]) {
+          setRestaurantId(restList[0].id);
         }
       } catch (err) {
         if (signal?.aborted) return;
-        setSubmitError(
+        setLoadError(
           err instanceof ApiClientError ? err.message : 'Unable to load order creation setup.'
         );
       } finally {
@@ -87,7 +97,7 @@ export function CreateGroupOrderPage() {
         }
       }
     },
-    [routeGroupId, initialRestaurantId]
+    [routeGroupId, queryGroupId, activeGroupId, initialRestaurantId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -182,17 +192,47 @@ export function CreateGroupOrderPage() {
     );
   }
 
+  if (loadError) {
+    return (
+      <section className="sc-order-page">
+        <Container narrow>
+          <Button to={routeGroupId ? `/groups/${routeGroupId}` : '/order'} variant="ghost" size="sm">
+            <ArrowLeft size={16} aria-hidden="true" />
+            Back
+          </Button>
+          <div style={{ marginBlockStart: 'var(--space-4)' }}>
+            <AlertBanner tone="error" title="Could not load SquadOrder setup">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{loadError}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void loadInitial()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+            </AlertBanner>
+          </div>
+        </Container>
+      </section>
+    );
+  }
+
   return (
     <section className="sc-order-page" aria-labelledby="create-order-title">
       <Container narrow>
         <div className="sc-order-top">
-          <Button to="/order" variant="ghost" size="sm">
-            <ArrowLeft size={16} aria-hidden="true" />
-            Back to SquadOrder
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button to={groupId ? `/groups/${groupId}` : '/order'} variant="ghost" size="sm">
+              <ArrowLeft size={16} aria-hidden="true" />
+              {groupId ? 'Back to Group Dashboard' : 'Back to SquadOrder'}
+            </Button>
+            {diningPlanId && groupId ? (
+              <Button to={`/groups/${groupId}/dine/${diningPlanId}`} variant="ghost" size="sm">
+                Back to Dining Plan
+              </Button>
+            ) : null}
+          </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
             <Badge tone="amber">SquadOrder • New Group Order</Badge>
             {diningPlanId ? <Badge tone="sage">Linked to SquadDine Plan</Badge> : null}
+            {recSessionId ? <Badge tone="sage">From SquadAI</Badge> : null}
           </div>
         </div>
 
@@ -260,6 +300,7 @@ export function CreateGroupOrderPage() {
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setGroupId(nextId);
+                  setActiveGroupId(nextId || null);
                   const found = groups.find((g) => g.id === nextId);
                   if (found) {
                     setTitle(`${found.name} Lunch Order`);

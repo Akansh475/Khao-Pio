@@ -1,5 +1,5 @@
 import { useParams } from 'react-router-dom';
-import { CreditCard } from 'lucide-react';
+import { CreditCard, RefreshCw } from 'lucide-react';
 import { AllocationTable } from '../components/pay/AllocationTable';
 import {
   SessionNavHeader,
@@ -11,7 +11,7 @@ import './SquadPayPages.css';
 
 export function PaymentAllocationsPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>();
-  const { user, authStatus, session, loading, error } = usePaymentSession(sessionId);
+  const { user, authStatus, session, loading, error, reload } = usePaymentSession(sessionId);
 
   if (authStatus !== 'authenticated') {
     return (
@@ -38,7 +38,18 @@ export function PaymentAllocationsPage() {
             <p className="sc-text-muted">Loading allocation breakdown…</p>
           </Card>
         ) : error && !session ? (
-          <AlertBanner tone="error">{error}</AlertBanner>
+          <AlertBanner tone="error" title="Could not load allocations">
+            <p style={{ margin: '0 0 var(--space-3)' }}>{error}</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void reload()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Retry
+              </Button>
+              <Button to="/pay" variant="ghost" size="sm">
+                Back to SquadPay
+              </Button>
+            </div>
+          </AlertBanner>
         ) : session ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             <SessionNavHeader

@@ -8,6 +8,7 @@ import {
   CreditCard,
   Lock,
   Play,
+  RefreshCw,
   ShoppingBag,
   ShoppingCart,
   Truck,
@@ -19,6 +20,7 @@ import type { GroupDetailDto, GroupOrderDto } from '@squadchoice/shared';
 import { OrderCostBreakdownCard } from '../components/order/OrderCostBreakdownCard';
 import { OrderStatusBadge } from '../components/order/OrderStatusBadge';
 import { useAuth } from '../context/AuthContext';
+import { useActiveGroup } from '../context/GroupContext';
 import { useToast } from '../context/ToastContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
 import { AlertBanner, Avatar, Badge, Button, Card, Container } from '../components/ui';
@@ -27,6 +29,7 @@ import './SquadOrderPages.css';
 export function GroupOrderDetailPage() {
   const { orderId } = useParams<{ orderId: string }>();
   const { user } = useAuth();
+  const { setActiveGroupId } = useActiveGroup();
   const { notify } = useToast();
 
   const [order, setOrder] = useState<GroupOrderDto | null>(null);
@@ -43,6 +46,7 @@ export function GroupOrderDetailPage() {
       try {
         const res = await apiClient.order.getOrder(orderId, signal);
         setOrder(res.order);
+        setActiveGroupId(res.order.groupId);
         const groupRes = await apiClient.groups
           .getDetail(res.order.groupId, signal)
           .catch(() => null);
@@ -54,7 +58,7 @@ export function GroupOrderDetailPage() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [orderId]
+    [orderId, setActiveGroupId]
   );
 
   useEffect(() => {
@@ -101,7 +105,15 @@ export function GroupOrderDetailPage() {
             Back to SquadOrder
           </Button>
           <div style={{ marginBlockStart: 'var(--space-4)' }}>
-            <AlertBanner tone="error">{error ?? 'Group order not found.'}</AlertBanner>
+            <AlertBanner tone="error" title="Could not load group order">
+              <p style={{ margin: '0 0 var(--space-3)' }}>{error ?? 'Group order not found.'}</p>
+              {orderId ? (
+                <Button type="button" variant="secondary" size="sm" onClick={() => void loadOrder()}>
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </AlertBanner>
           </div>
         </Container>
       </section>
