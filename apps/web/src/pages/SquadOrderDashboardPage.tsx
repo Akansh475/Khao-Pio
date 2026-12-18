@@ -14,7 +14,7 @@ import { OrderStatusBadge } from '../components/order/OrderStatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
-import { AlertBanner, Badge, Button, Card, Container } from '../components/ui';
+import { AlertBanner, Badge, Button, Card, Container, LoadingSkeleton } from '../components/ui';
 import './SquadOrderPages.css';
 
 export function SquadOrderDashboardPage() {
@@ -69,7 +69,7 @@ export function SquadOrderDashboardPage() {
           <div className="sc-order-hero__header">
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-                <Badge tone="amber">SquadOrder • Part 5</Badge>
+                <Badge tone="cobalt">SquadOrder • Group Ordering</Badge>
                 <Badge tone="sage">SquadAI Assisted</Badge>
               </div>
               <h1
@@ -138,9 +138,7 @@ export function SquadOrderDashboardPage() {
             </div>
           </Card>
         ) : loading ? (
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Loading your group orders…</p>
-          </Card>
+          <LoadingSkeleton cards={2} label="Loading your group orders" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             {error ? (

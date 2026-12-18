@@ -14,7 +14,7 @@ import type { GroupOrderDto, PaymentSessionDto } from '@squadchoice/shared';
 import { DemoPaymentBanner } from '../components/pay/DemoPaymentBanner';
 import { PaymentSessionStatusBadge } from '../components/pay/PaymentStatusBadge';
 import { formatCents, formatStrategyLabel } from '../components/pay/payFormat';
-import { AlertBanner, Badge, Button, Card, Container } from '../components/ui';
+import { AlertBanner, Badge, Button, Card, Container, LoadingSkeleton } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useActiveGroup } from '../context/GroupContext';
 import { apiClient, ApiClientError } from '../services/apiClient';
@@ -101,7 +101,7 @@ export function SquadPayDashboardPage() {
           <div className="sc-pay-hero__header">
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-                <Badge tone="cobalt">SquadPay • Part 6</Badge>
+                <Badge tone="cobalt">SquadPay • Bill Split</Badge>
                 <Badge tone="amber">Demo Simulation Mode</Badge>
                 <Badge tone="sage">Ledger &amp; Split Engine</Badge>
               </div>
@@ -151,9 +151,7 @@ export function SquadPayDashboardPage() {
             </div>
           </Card>
         ) : loading ? (
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Loading SquadPay sessions…</p>
-          </Card>
+          <LoadingSkeleton cards={2} label="Loading SquadPay sessions" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             {error ? (

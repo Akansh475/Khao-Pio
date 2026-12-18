@@ -790,8 +790,15 @@ export function DiningPlanDetailPage() {
                             }}
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
-                              <strong>
-                                {opt.title} {isWinningOpt ? '🏆' : ''}
+                              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                                {opt.title}
+                                {isWinningOpt ? (
+                                  <Trophy
+                                    size={14}
+                                    aria-label="Leading choice"
+                                    style={{ color: 'var(--status-success)' }}
+                                  />
+                                ) : null}
                               </strong>
                               <span style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>
                                 {opt.voteCount} ({opt.voteShare}%)
@@ -925,7 +932,7 @@ export function DiningPlanDetailPage() {
                   </Button>
                   <Link
                     to={`/groups/${groupId}/ai`}
-                    className="sc-btn sc-btn--ghost sc-btn--sm"
+                    className="sc-button sc-button--ghost sc-button--sm"
                   >
                     <AlertTriangle size={14} aria-hidden="true" />
                     Review SquadAI Decision Log

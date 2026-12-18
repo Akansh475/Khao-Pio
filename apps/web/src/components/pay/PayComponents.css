@@ -1,149 +1,151 @@
-.sc-pay-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--accent-amber-bg);
-  border: 1px solid var(--accent-amber);
-  color: var(--text-primary);
-  margin-block-end: var(--space-5);
-}
-
-.sc-pay-banner__title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-weight: 700;
-  font-size: var(--text-sm);
-}
-
-.sc-pay-banner__pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.15rem 0.55rem;
-  border-radius: var(--radius-pill);
-  background: var(--accent-amber);
-  color: var(--text-on-accent);
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
-
-.sc-pay-table-wrap {
-  overflow: auto;
-  max-inline-size: 100%;
-  container-type: inline-size;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-}
-
-.sc-pay-table-wrap:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.sc-pay-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--text-sm);
-}
-
-.sc-pay-table caption {
-  text-align: left;
-  padding: var(--space-3) var(--space-4);
-  font-weight: 700;
-  color: var(--text-primary);
-  border-block-end: 1px solid var(--border-subtle);
-  background: var(--bg-surface-muted);
-}
-
-.sc-pay-table thead th {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  text-align: left;
-  padding: var(--space-3);
-  background: var(--bg-surface-muted);
-  color: var(--text-secondary);
-  font-weight: 700;
-  border-block-end: 1px solid var(--border-subtle);
-  white-space: nowrap;
-}
-
-.sc-pay-table th,
-.sc-pay-table td {
-  padding: var(--space-3);
-  border-block-end: 1px solid var(--border-subtle);
-  vertical-align: top;
-}
-
-.sc-pay-table tbody th {
-  position: sticky;
-  inset-inline-start: 0;
-  background: var(--bg-surface);
-  text-align: left;
-  font-weight: 700;
-}
-
-.sc-pay-table tfoot th,
-.sc-pay-table tfoot td {
-  background: var(--bg-surface-muted);
-  font-weight: 800;
-  border-block-end: 0;
-}
-
-.sc-pay-num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-@container (width < 600px) {
-  .sc-pay-table,
-  .sc-pay-table thead,
-  .sc-pay-table tbody,
-  .sc-pay-table tfoot,
-  .sc-pay-table tr,
-  .sc-pay-table th,
-  .sc-pay-table td {
-    display: block;
+@layer components {
+  .sc-pay-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--accent-amber-bg);
+    border: 1px solid var(--accent-amber);
+    color: var(--text-primary);
+    margin-block-end: var(--space-5);
   }
 
-  .sc-pay-table thead {
-    display: none;
+  .sc-pay-banner__title {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-weight: 700;
+    font-size: var(--text-sm);
   }
 
-  .sc-pay-table tbody tr,
-  .sc-pay-table tfoot tr {
-    margin: var(--space-3);
+  .sc-pay-banner__pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.55rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-amber);
+    color: var(--text-on-accent);
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+
+  .sc-pay-table-wrap {
+    overflow: auto;
+    max-inline-size: 100%;
+    container-type: inline-size;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
-    overflow: hidden;
+    background: var(--bg-surface);
+  }
+
+  .sc-pay-table-wrap:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  .sc-pay-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--text-sm);
+  }
+
+  .sc-pay-table caption {
+    text-align: left;
+    padding: var(--space-3) var(--space-4);
+    font-weight: 700;
+    color: var(--text-primary);
+    border-block-end: 1px solid var(--border-subtle);
+    background: var(--bg-surface-muted);
+  }
+
+  .sc-pay-table thead th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    text-align: left;
+    padding: var(--space-3);
+    background: var(--bg-surface-muted);
+    color: var(--text-secondary);
+    font-weight: 700;
+    border-block-end: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+
+  .sc-pay-table th,
+  .sc-pay-table td {
+    padding: var(--space-3);
+    border-block-end: 1px solid var(--border-subtle);
+    vertical-align: top;
   }
 
   .sc-pay-table tbody th {
     position: sticky;
-    inset-block-start: 0;
-    z-index: 2;
-    background: var(--bg-surface-muted);
-  }
-
-  .sc-pay-table td {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-3);
-    text-align: right;
-  }
-
-  .sc-pay-table td::before {
-    content: attr(data-label);
-    font-weight: 600;
-    color: var(--text-secondary);
+    inset-inline-start: 0;
+    background: var(--bg-surface);
     text-align: left;
+    font-weight: 700;
+  }
+
+  .sc-pay-table tfoot th,
+  .sc-pay-table tfoot td {
+    background: var(--bg-surface-muted);
+    font-weight: 800;
+    border-block-end: 0;
+  }
+
+  .sc-pay-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  @container (width < 600px) {
+    .sc-pay-table,
+    .sc-pay-table thead,
+    .sc-pay-table tbody,
+    .sc-pay-table tfoot,
+    .sc-pay-table tr,
+    .sc-pay-table th,
+    .sc-pay-table td {
+      display: block;
+    }
+
+    .sc-pay-table thead {
+      display: none;
+    }
+
+    .sc-pay-table tbody tr,
+    .sc-pay-table tfoot tr {
+      margin: var(--space-3);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .sc-pay-table tbody th {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: var(--bg-surface-muted);
+    }
+
+    .sc-pay-table td {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--space-3);
+      text-align: right;
+    }
+
+    .sc-pay-table td::before {
+      content: attr(data-label);
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-align: left;
+    }
   }
 }

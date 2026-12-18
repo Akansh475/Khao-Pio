@@ -20,7 +20,8 @@ import {
   Badge,
   Button,
   Card,
-  Container
+  Container,
+  LoadingSkeleton
 } from '../components/ui';
 import './SquadDinePages.css';
 
@@ -103,7 +104,7 @@ export function SquadDineDashboardPage() {
           <div className="sc-dine-hero__header">
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-                <Badge tone="coral">SquadDine • Part 4</Badge>
+                <Badge tone="cobalt">SquadDine • Dining Orchestration</Badge>
                 <Badge tone="sage">SquadAI Powered</Badge>
               </div>
               <h1
@@ -182,9 +183,7 @@ export function SquadDineDashboardPage() {
             </div>
           </Card>
         ) : loading ? (
-          <Card>
-            <p style={{ color: 'var(--text-secondary)' }}>Loading your groups and dining plans…</p>
-          </Card>
+          <LoadingSkeleton cards={2} label="Loading your groups and dining plans" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-6)' }}>
             {error ? (

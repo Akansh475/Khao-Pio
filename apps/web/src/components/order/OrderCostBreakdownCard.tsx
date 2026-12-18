@@ -77,7 +77,7 @@ export function OrderCostBreakdownCard({
         }}
       >
         <Info size={14} aria-hidden="true" />
-        Per-person settlement &amp; payment splitting belong to SquadPay (Part 6).
+        Per-person settlement &amp; payment splitting belong to SquadPay.
       </p>
     </Card>
   );

@@ -1,123 +1,125 @@
-.sc-restaurant-card {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  box-shadow: var(--shadow-sm);
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
-}
+@layer components {
+  .sc-restaurant-card {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+    transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+  }
 
-.sc-restaurant-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-}
+  .sc-restaurant-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+  }
 
-.sc-restaurant-card__media {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  display: block;
-  background: var(--bg-surface-muted);
-}
+  .sc-restaurant-card__media {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    display: block;
+    background: var(--bg-surface-muted);
+  }
 
-.sc-restaurant-card__body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-5);
-  flex: 1;
-}
+  .sc-restaurant-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    flex: 1;
+  }
 
-.sc-restaurant-card__badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-}
+  .sc-restaurant-card__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
 
-.sc-restaurant-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
+  .sc-restaurant-card__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
 
-.sc-restaurant-card__meta-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
+  .sc-restaurant-card__meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
 
-.sc-restaurant-card__footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  border-block-start: 1px solid var(--border-subtle);
-  background: var(--bg-surface-muted);
-}
+  .sc-restaurant-card__footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+    border-block-start: 1px solid var(--border-subtle);
+    background: var(--bg-surface-muted);
+  }
 
-.sc-cost-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
+  .sc-cost-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
 
-.sc-cost-rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-}
+  .sc-cost-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+  }
 
-.sc-cost-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-4);
-  font-size: var(--text-sm);
-  padding-block: var(--space-1);
-  border-block-end: 1px dashed var(--border-subtle);
-}
+  .sc-cost-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-4);
+    font-size: var(--text-sm);
+    padding-block: var(--space-1);
+    border-block-end: 1px dashed var(--border-subtle);
+  }
 
-.sc-cost-row--total {
-  border-block-end: none;
-  border-block-start: 2px solid var(--border-strong);
-  padding-block-start: var(--space-3);
-  font-size: var(--text-lg);
-  font-weight: 800;
-  color: var(--text-primary);
-}
+  .sc-cost-row--total {
+    border-block-end: none;
+    border-block-start: 2px solid var(--border-strong);
+    padding-block-start: var(--space-3);
+    font-size: var(--text-lg);
+    font-weight: 800;
+    color: var(--text-primary);
+  }
 
-.sc-cost-row--discount {
-  color: var(--accent-sage);
-  font-weight: 600;
-}
+  .sc-cost-row--discount {
+    color: var(--accent-sage);
+    font-weight: 600;
+  }
 
-.sc-handoff-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
+  .sc-handoff-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
 
-.sc-handoff-meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: var(--space-3);
-}
+  .sc-handoff-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: var(--space-3);
+  }
 
-.sc-handoff-detail {
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface-muted);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+  .sc-handoff-detail {
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface-muted);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
 }

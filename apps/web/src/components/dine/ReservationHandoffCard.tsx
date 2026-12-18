@@ -123,7 +123,7 @@ export function ReservationHandoffCard({
             href={reservationHandoff.bookingUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="sc-btn sc-btn--primary sc-btn--md"
+            className="sc-button sc-button--primary sc-button--md"
             onClick={handleExternalClick}
           >
             <ExternalLink size={16} aria-hidden="true" />

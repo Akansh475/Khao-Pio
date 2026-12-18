@@ -80,7 +80,7 @@ export function CostEstimateCard({ estimate, restaurantName }: CostEstimateCardP
         }}
       >
         <Info size={14} aria-hidden="true" />
-        Actual payment splitting and settlement will happen in SquadPay (Part 6).
+        Actual payment splitting and settlement happen in SquadPay.
       </p>
     </Card>
   );

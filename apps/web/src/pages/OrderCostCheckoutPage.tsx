@@ -167,7 +167,7 @@ export function OrderCostCheckoutPage() {
 
             <AlertBanner tone="warning" title="No Payment Settlement in SquadOrder">
               SquadOrder coordinates the consolidated food order and cost breakdown only. Payment
-              collection and splitting are handled in SquadPay (Part 6).
+              collection and splitting are handled in SquadPay.
             </AlertBanner>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 'var(--space-3)' }}>
