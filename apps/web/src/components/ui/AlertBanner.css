@@ -3,41 +3,16 @@
     display: flex;
     align-items: flex-start;
     gap: var(--space-3);
-    padding-block: var(--space-3);
-    padding-inline: var(--space-4);
+    padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-md);
-    border: 1px solid transparent;
+    border: 1px solid var(--border-subtle);
     font-size: var(--text-sm);
+    line-height: 1.5;
   }
 
-  .sc-alert--error {
-    background-color: var(--accent-coral-bg);
-    border-color: color-mix(in oklab, var(--accent-coral) 40%, transparent);
-    color: var(--text-primary);
-  }
-
-  .sc-alert--error .sc-alert__icon {
-    color: var(--accent-coral);
-  }
-
-  .sc-alert--success {
-    background-color: var(--accent-sage-bg);
-    border-color: color-mix(in oklab, var(--accent-sage) 40%, transparent);
-    color: var(--text-primary);
-  }
-
-  .sc-alert--success .sc-alert__icon {
-    color: var(--accent-sage);
-  }
-
-  .sc-alert--warning {
-    background-color: var(--accent-amber-bg);
-    border-color: color-mix(in oklab, var(--accent-amber) 40%, transparent);
-    color: var(--text-primary);
-  }
-
-  .sc-alert--warning .sc-alert__icon {
-    color: var(--accent-amber);
+  .sc-alert:focus {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
 
   .sc-alert__icon {
@@ -45,7 +20,10 @@
     margin-block-start: 0.125rem;
   }
 
+  .sc-alert__body,
   .sc-alert__content {
+    flex: 1;
+    min-inline-size: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -53,5 +31,29 @@
 
   .sc-alert__title {
     font-weight: 700;
+  }
+
+  .sc-alert--info {
+    background-color: var(--status-info-bg);
+    border-color: var(--status-info-border);
+    color: var(--status-info);
+  }
+
+  .sc-alert--success {
+    background-color: var(--status-success-bg);
+    border-color: var(--status-success-border);
+    color: var(--status-success);
+  }
+
+  .sc-alert--warning {
+    background-color: var(--status-warning-bg);
+    border-color: var(--status-warning-border);
+    color: var(--status-warning);
+  }
+
+  .sc-alert--error {
+    background-color: var(--status-danger-bg);
+    border-color: var(--status-danger-border);
+    color: var(--status-danger);
   }
 }

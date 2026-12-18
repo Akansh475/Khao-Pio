@@ -57,6 +57,7 @@ export function ThemeToggle() {
       className="sc-theme-toggle"
       onClick={toggleTheme}
       aria-label={nextLabel}
+      aria-pressed={theme === 'dark'}
       title={nextLabel}
     >
       {theme === 'light' ? <Moon size={18} aria-hidden="true" /> : <Sun size={18} aria-hidden="true" />}

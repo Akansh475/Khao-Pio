@@ -4,41 +4,57 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
+    max-inline-size: 100%;
     min-block-size: 2.75rem;
-    padding-block: var(--space-2);
-    padding-inline: var(--space-5);
-    border-radius: var(--radius-pill);
+    padding: 0.55rem 1.05rem;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
     font-weight: 600;
     font-size: var(--text-sm);
-    line-height: 1.2;
-    border: 1px solid transparent;
+    line-height: 1.25;
+    text-decoration: none;
+    text-align: center;
+    white-space: normal;
+    cursor: pointer;
+    user-select: none;
     transition:
       background-color var(--transition-fast),
       border-color var(--transition-fast),
       color var(--transition-fast),
-      transform var(--transition-fast),
-      box-shadow var(--transition-fast);
-    white-space: nowrap;
+      box-shadow var(--transition-fast),
+      transform var(--transition-fast);
+  }
+
+  .sc-button:hover:not(:disabled) {
+    transform: translateY(-1px);
   }
 
   .sc-button:active:not(:disabled) {
-    transform: translateY(1px);
+    transform: translateY(0);
   }
 
   .sc-button:disabled {
-    opacity: 0.55;
+    opacity: 0.58;
     cursor: not-allowed;
+    transform: none;
   }
 
   .sc-button--sm {
-    min-block-size: 2.25rem;
-    padding-inline: var(--space-4);
+    min-block-size: 2.35rem;
+    padding: 0.42rem 0.85rem;
     font-size: var(--text-xs);
+    border-radius: var(--radius-sm);
+  }
+
+  .sc-button--md {
+    min-block-size: 2.75rem;
+    padding: 0.62rem 1.15rem;
+    font-size: var(--text-sm);
   }
 
   .sc-button--lg {
-    min-block-size: 3.125rem;
-    padding-inline: var(--space-6);
+    min-block-size: 3rem;
+    padding: 0.78rem 1.4rem;
     font-size: var(--text-base);
   }
 
@@ -57,6 +73,7 @@
     background-color: var(--bg-surface);
     color: var(--text-primary);
     border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
   }
 
   .sc-button--secondary:hover:not(:disabled) {
@@ -72,5 +89,21 @@
   .sc-button--ghost:hover:not(:disabled) {
     background-color: var(--bg-surface-muted);
     color: var(--text-primary);
+  }
+
+  .sc-button--danger {
+    background-color: var(--status-danger-bg);
+    color: var(--status-danger);
+    border-color: var(--status-danger-border);
+  }
+
+  .sc-button--danger:hover:not(:disabled) {
+    background-color: var(--status-danger);
+    color: var(--text-on-accent);
+    border-color: var(--status-danger);
+  }
+
+  .sc-button--full {
+    inline-size: 100%;
   }
 }

@@ -5,10 +5,11 @@
     justify-content: center;
     inline-size: 2.5rem;
     block-size: 2.5rem;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
     background-color: var(--bg-surface);
     color: var(--text-secondary);
+    cursor: pointer;
     transition:
       background-color var(--transition-fast),
       color var(--transition-fast),

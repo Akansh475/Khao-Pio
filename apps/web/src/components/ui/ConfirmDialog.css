@@ -1,0 +1,32 @@
+@layer components {
+  .sc-dialog__panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    padding: clamp(1.25rem, 3vw, 1.75rem);
+  }
+
+  .sc-dialog__header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .sc-dialog__title {
+    font-size: var(--text-xl);
+    color: var(--text-primary);
+  }
+
+  .sc-dialog__desc {
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    line-height: 1.55;
+  }
+
+  .sc-dialog__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-3);
+  }
+}

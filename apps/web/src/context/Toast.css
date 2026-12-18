@@ -3,7 +3,7 @@
     position: fixed;
     inset-block-end: var(--space-5);
     inset-inline-end: var(--space-5);
-    z-index: 80;
+    z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -14,58 +14,58 @@
   .sc-toast {
     pointer-events: auto;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
+    justify-content: space-between;
     gap: var(--space-3);
-    padding-block: var(--space-3);
-    padding-inline: var(--space-4);
+    padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-md);
     background-color: var(--bg-surface-elevated);
+    color: var(--text-primary);
     border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-lg);
     font-size: var(--text-sm);
-    color: var(--text-primary);
+    font-weight: 500;
+    animation: sc-toast-in var(--transition-base) both;
   }
 
   .sc-toast--success {
-    border-color: var(--accent-sage);
-  }
-
-  .sc-toast--success .sc-toast__icon {
-    color: var(--accent-sage);
+    border-inline-start: 4px solid var(--status-success);
   }
 
   .sc-toast--error {
-    border-color: var(--accent-coral);
+    border-inline-start: 4px solid var(--status-danger);
   }
 
-  .sc-toast--error .sc-toast__icon {
-    color: var(--accent-coral);
-  }
-
-  .sc-toast--info .sc-toast__icon {
-    color: var(--accent-cobalt);
-  }
-
-  .sc-toast__icon {
-    flex-shrink: 0;
-    margin-block-start: 0.125rem;
-  }
-
-  .sc-toast__message {
-    flex: 1;
+  .sc-toast--info {
+    border-inline-start: 4px solid var(--accent-primary);
   }
 
   .sc-toast__close {
-    display: grid;
-    place-items: center;
-    inline-size: 1.5rem;
-    block-size: 1.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 1.75rem;
+    min-block-size: 1.75rem;
     border-radius: var(--radius-sm);
     color: var(--text-muted);
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast);
   }
 
   .sc-toast__close:hover {
     background-color: var(--bg-surface-muted);
     color: var(--text-primary);
+  }
+
+  @keyframes sc-toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 }

@@ -2,6 +2,7 @@
   .sc-section-header {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: var(--space-3);
     max-inline-size: 42rem;
     margin-block-end: var(--space-10);

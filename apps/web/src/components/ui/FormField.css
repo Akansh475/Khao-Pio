@@ -2,7 +2,8 @@
   .sc-field {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: var(--space-1);
+    min-inline-size: 0;
   }
 
   .sc-field__label-row {
@@ -21,6 +22,7 @@
   .sc-field__required {
     font-size: var(--text-xs);
     color: var(--text-muted);
+    font-weight: 500;
   }
 
   .sc-field__control-wrap {
@@ -30,46 +32,67 @@
   }
 
   .sc-field__input,
-  .sc-field__textarea {
+  .sc-field__textarea,
+  .sc-select {
     inline-size: 100%;
     min-block-size: 2.75rem;
-    padding-block: var(--space-2);
-    padding-inline: var(--space-3);
+    padding: 0.6rem 0.85rem;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-strong);
     background-color: var(--bg-surface);
     color: var(--text-primary);
-    font-size: var(--text-base);
+    font-size: max(1rem, 1em);
+    line-height: 1.4;
     transition:
       border-color var(--transition-fast),
-      box-shadow var(--transition-fast);
+      box-shadow var(--transition-fast),
+      background-color var(--transition-fast);
   }
 
-  .sc-field__textarea {
-    min-block-size: 5.5rem;
-    resize: vertical;
-    line-height: 1.5;
+  .sc-select {
+    appearance: none;
+    padding-inline-end: 2.25rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.7rem center;
+    background-size: 1rem;
+    cursor: pointer;
   }
 
   .sc-field__input--with-action {
-    padding-inline-end: 2.75rem;
+    padding-inline-end: 3rem;
+  }
+
+  .sc-field__textarea {
+    min-block-size: 6rem;
+    resize: vertical;
+  }
+
+  .sc-field__input::placeholder,
+  .sc-field__textarea::placeholder {
+    color: var(--text-muted);
   }
 
   .sc-field__input:hover:not(:disabled),
-  .sc-field__textarea:hover:not(:disabled) {
-    border-color: var(--text-muted);
+  .sc-field__textarea:hover:not(:disabled),
+  .sc-select:hover:not(:disabled) {
+    border-color: var(--text-secondary);
+  }
+
+  .sc-field__input:focus,
+  .sc-field__textarea:focus,
+  .sc-select:focus {
+    outline: none;
+    border-color: var(--accent-primary);
+    box-shadow: var(--focus-ring);
   }
 
   .sc-field__input[aria-invalid='true'],
-  .sc-field__textarea[aria-invalid='true'] {
-    border-color: var(--accent-coral);
-  }
-
-  .sc-field__input:disabled,
-  .sc-field__textarea:disabled {
-    background-color: var(--bg-surface-muted);
-    color: var(--text-muted);
-    cursor: not-allowed;
+  .sc-field__textarea[aria-invalid='true'],
+  .sc-select[aria-invalid='true'],
+  .sc-field__input:user-invalid,
+  .sc-field__textarea:user-invalid {
+    border-color: var(--status-danger);
   }
 
   .sc-field__suffix {
@@ -77,26 +100,18 @@
     inset-inline-end: var(--space-2);
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    inline-size: 2rem;
-    block-size: 2rem;
-    border-radius: var(--radius-sm);
-    color: var(--text-muted);
-  }
-
-  .sc-field__suffix:hover {
-    background-color: var(--bg-surface-muted);
-    color: var(--text-primary);
   }
 
   .sc-field__hint {
     font-size: var(--text-xs);
     color: var(--text-muted);
+    margin-block-start: 0.125rem;
   }
 
   .sc-field__error {
     font-size: var(--text-xs);
     font-weight: 600;
-    color: var(--accent-coral);
+    color: var(--status-danger);
+    margin-block-start: 0.125rem;
   }
 }

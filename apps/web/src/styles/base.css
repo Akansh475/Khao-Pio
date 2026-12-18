@@ -46,10 +46,33 @@
     overflow-wrap: break-word;
   }
 
-  :is(a, button, summary, input, [tabindex]):focus-visible {
-    outline: 2px solid var(--accent-primary);
+  :is(a, button, summary, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
     box-shadow: var(--focus-ring);
+  }
+
+  dialog {
+    color: var(--text-primary);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    padding: 0;
+    margin: auto;
+    max-inline-size: min(32rem, calc(100vw - 2rem));
+    inline-size: 100%;
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    background-color: rgba(15, 23, 42, 0.58);
+    backdrop-filter: blur(3px);
+  }
+
+  html,
+  body {
+    overflow-x: clip;
   }
 
   @media (prefers-reduced-motion: reduce) {

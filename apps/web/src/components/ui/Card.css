@@ -1,27 +1,27 @@
 @layer components {
   .sc-card {
-    position: relative;
     display: flex;
     flex-direction: column;
+    min-inline-size: 0;
     background-color: var(--bg-surface);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    padding: var(--space-6);
+    padding: clamp(1.125rem, 2.5vw, 1.5rem);
     box-shadow: var(--shadow-sm);
     transition:
-      transform var(--transition-fast),
       border-color var(--transition-fast),
-      box-shadow var(--transition-fast);
-  }
-
-  .sc-card--interactive:hover {
-    transform: translateY(-2px);
-    border-color: var(--border-strong);
-    box-shadow: var(--shadow-md);
+      box-shadow var(--transition-fast),
+      transform var(--transition-fast);
   }
 
   .sc-card--elevated {
     background-color: var(--bg-surface-elevated);
     box-shadow: var(--shadow-md);
+  }
+
+  .sc-card--interactive:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-strong);
   }
 }

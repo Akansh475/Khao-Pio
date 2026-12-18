@@ -16,7 +16,8 @@
     inset-block-start: var(--space-4);
   }
 
-  .sr-only {
+  .sr-only,
+  .visually-hidden:where(:not(:focus-within, :active)) {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -26,5 +27,48 @@
     clip-path: inset(50%);
     white-space: nowrap;
     border: 0;
+  }
+
+  .sc-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sc-muted,
+  .sc-text-muted {
+    color: var(--text-secondary);
+  }
+
+  .sc-page-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+
+  .sc-inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .sc-top-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-block-end: var(--space-5);
+  }
+
+  .sc-grid-auto-2 {
+    display: grid;
+    gap: var(--space-5);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  }
+
+  .sc-grid-auto-3 {
+    display: grid;
+    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   }
 }
