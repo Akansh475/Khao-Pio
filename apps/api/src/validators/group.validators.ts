@@ -6,7 +6,7 @@ const budgetSchema = z
     const num = typeof val === 'number' ? val : Number(val);
     if (!Number.isFinite(num) || num <= 0 || num > 100000) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Max budget per person must be greater than 0 and up to 100,000.'
       });
       return z.NEVER;

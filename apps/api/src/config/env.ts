@@ -78,7 +78,7 @@ const envSchema = z
         data.JWT_SECRET.trim().length < 32
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['JWT_SECRET'],
           message: 'Production requires a custom JWT_SECRET of at least 32 characters.'
         });
@@ -86,7 +86,7 @@ const envSchema = z
 
       if (data.DATABASE_URL.trim().length === 0) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['DATABASE_URL'],
           message: 'Production requires DATABASE_URL to be configured.'
         });
@@ -97,7 +97,7 @@ const envSchema = z
         .filter(Boolean);
       if (corsOrigins.length === 0 || corsOrigins.includes('*')) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['CORS_ORIGIN'],
           message:
             'Production requires explicit CORS_ORIGIN values (wildcard "*" and empty values are disallowed with credentials).'

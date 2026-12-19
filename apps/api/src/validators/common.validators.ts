@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AppError } from '../utils/apiResponse.js';
 
-export function parseWithSchema<T extends z.ZodTypeAny>(schema: T, input: unknown): z.infer<T> {
+export function parseWithSchema<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
   const result = schema.safeParse(input);
   if (!result.success) {
     const fieldErrors: Record<string, string[]> = {};
@@ -58,7 +58,7 @@ export const nullableBudgetSchema = z
     const num = typeof val === 'number' ? val : Number(val);
     if (!Number.isFinite(num) || num < 0 || num > 100000) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Food budget must be a valid non-negative number up to 100,000.'
       });
       return z.NEVER;
@@ -75,7 +75,7 @@ export const optionalNullableBudgetSchema = z
     const num = typeof val === 'number' ? val : Number(val);
     if (!Number.isFinite(num) || num < 0 || num > 100000) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Budget must be a valid non-negative number up to 100,000.'
       });
       return z.NEVER;

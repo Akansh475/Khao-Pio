@@ -37,7 +37,7 @@ export const createVotingSessionSchema = z.object({
       const num = typeof val === 'number' ? val : Number(val);
       if (!Number.isInteger(num) || num < 1 || num > 10080) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: 'Duration must be between 1 minute and 7 days (10080 minutes).'
         });
         return z.NEVER;
