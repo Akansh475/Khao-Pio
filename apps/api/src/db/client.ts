@@ -31,7 +31,9 @@ export class DatabaseClient {
         min: this.config.poolMin,
         max: this.config.poolMax,
         connectionTimeoutMillis: this.config.connectionTimeoutMs,
-        ssl: this.config.ssl ? { rejectUnauthorized: false } : undefined
+        ssl: this.config.ssl
+          ? { rejectUnauthorized: this.config.sslRejectUnauthorized }
+          : undefined
       });
       this.pool.on('error', (err) => {
         const code = (err as { code?: string }).code;

@@ -212,6 +212,7 @@ export interface TransitionGroupOrderStatusInput {
   toStatus: GroupOrderStatus;
   actorUserId: string;
   reason: string;
+  validateBeforeCommit?: () => Promise<void>;
   initialTrackingEvent?: {
     stage: DeliveryTrackingStage;
     title: string;

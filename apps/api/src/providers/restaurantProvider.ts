@@ -25,6 +25,46 @@ export type RestaurantFetchLike = (
   init?: RequestInit
 ) => Promise<Response>;
 
+function sanitizeHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return /^https?:\/\/.+/i.test(trimmed) ? trimmed : null;
+}
+
+function normalizeExternalRestaurant(
+  entry: unknown,
+  providerId: string
+): RestaurantDto | null {
+  if (!entry || typeof entry !== 'object') return null;
+  const candidate = entry as RestaurantDto;
+  if (typeof candidate.id !== 'string' || typeof candidate.name !== 'string') {
+    return null;
+  }
+  return {
+    ...candidate,
+    providerId,
+    isDemoData: false,
+    sourceLabel:
+      typeof candidate.sourceLabel === 'string' && candidate.sourceLabel.trim()
+        ? candidate.sourceLabel
+        : 'External Restaurant API',
+    reservationHandoff: candidate.reservationHandoff
+      ? {
+          ...candidate.reservationHandoff,
+          websiteUrl: sanitizeHttpUrl(candidate.reservationHandoff.websiteUrl),
+          bookingUrl: sanitizeHttpUrl(candidate.reservationHandoff.bookingUrl)
+        }
+      : {
+          supportsExternalBooking: false,
+          bookingProviderName: null,
+          bookingUrl: null,
+          phone: null,
+          websiteUrl: null,
+          handoffNotice: 'Contact venue directly.'
+        }
+  };
+}
+
 export class DemoRestaurantProvider implements RestaurantProvider {
   public readonly providerId = 'demo-curated-provider';
 
@@ -134,15 +174,11 @@ export class ExternalRestRestaurantProvider implements RestaurantProvider {
         };
       }
 
-      const data = (await response.json()) as { restaurants?: RestaurantDto[] };
-      const restaurants = Array.isArray(data?.restaurants)
-        ? data.restaurants.map((item) => ({
-            ...item,
-            providerId: this.providerId,
-            isDemoData: false,
-            sourceLabel: item.sourceLabel || 'External Restaurant API'
-          }))
-        : [];
+      const rawData = (await response.json()) as { restaurants?: unknown[] };
+      const rawList = Array.isArray(rawData?.restaurants) ? rawData.restaurants : [];
+      const restaurants = rawList
+        .map((entry) => normalizeExternalRestaurant(entry, this.providerId))
+        .filter((item): item is RestaurantDto => item !== null);
 
       return {
         restaurants,
@@ -224,16 +260,10 @@ export class ExternalRestRestaurantProvider implements RestaurantProvider {
         };
       }
 
-      const data = (await response.json()) as { restaurant?: RestaurantDto };
+      const rawData = (await response.json()) as { restaurant?: unknown };
+      const validItem = normalizeExternalRestaurant(rawData?.restaurant, this.providerId);
       return {
-        restaurant: data?.restaurant
-          ? {
-              ...data.restaurant,
-              providerId: this.providerId,
-              isDemoData: false,
-              sourceLabel: data.restaurant.sourceLabel || 'External Restaurant API'
-            }
-          : null,
+        restaurant: validItem,
         provider: {
           providerId: this.providerId,
           mode: 'live',

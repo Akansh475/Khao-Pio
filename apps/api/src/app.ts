@@ -18,20 +18,35 @@ export interface CreateAppOptions {
   aiProvider?: AiProviderService;
   restaurantProvider?: RestaurantProvider;
   paymentProvider?: PaymentProvider;
+  enableRateLimit?: boolean;
+  rateLimitMaxAuth?: number;
+  rateLimitMaxAi?: number;
+  rateLimitWindowMs?: number;
+}
+
+function resolveTrustProxy(raw: string): boolean | number | string {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false' || trimmed === '') return false;
+  const asNum = Number(trimmed);
+  if (Number.isInteger(asNum) && asNum >= 0) return asNum;
+  return raw.trim();
 }
 
 export function createApp(options: CreateAppOptions = {}) {
   const app = express();
 
+  app.set('trust proxy', resolveTrustProxy(env.TRUST_PROXY));
+
   const allowedOrigins = env.CORS_ORIGIN.split(',')
     .map((origin) => origin.trim())
-    .filter(Boolean);
+    .filter((origin) => origin.length > 0 && origin !== '*');
 
   app.use(requestIdMiddleware);
   app.use(helmet());
   app.use(
     cors({
-      origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+      origin: allowedOrigins.length > 0 ? allowedOrigins : false,
       credentials: true
     })
   );
@@ -49,7 +64,11 @@ export function createApp(options: CreateAppOptions = {}) {
       dataStore: options.dataStore,
       aiProvider: options.aiProvider,
       restaurantProvider: options.restaurantProvider,
-      paymentProvider: options.paymentProvider
+      paymentProvider: options.paymentProvider,
+      enableRateLimit: options.enableRateLimit,
+      rateLimitMaxAuth: options.rateLimitMaxAuth,
+      rateLimitMaxAi: options.rateLimitMaxAi,
+      rateLimitWindowMs: options.rateLimitWindowMs
     })
   );
 

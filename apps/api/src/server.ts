@@ -26,13 +26,25 @@ const expirationSweepTimer = databaseClient.isConfigured()
   : null;
 expirationSweepTimer?.unref();
 
+let shuttingDown = false;
+
 async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`[SquadChoice API] Received ${signal}, shutting down gracefully...`);
   if (expirationSweepTimer) {
     clearInterval(expirationSweepTimer);
   }
+  const forceTimer = setTimeout(() => {
+    console.error('[SquadChoice API] Forced shutdown after timeout.');
+    process.exit(1);
+  }, 10_000);
+  forceTimer.unref();
+
+  server.closeIdleConnections?.();
   server.close(async () => {
     await databaseClient.close();
+    clearTimeout(forceTimer);
     process.exit(0);
   });
 }

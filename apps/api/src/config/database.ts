@@ -8,6 +8,7 @@ export interface DatabaseConfig {
   poolMin: number;
   poolMax: number;
   ssl: boolean;
+  sslRejectUnauthorized: boolean;
   connectionTimeoutMs: number;
 }
 
@@ -21,6 +22,7 @@ export function getDatabaseConfig(sourceEnv: AppEnv = env): DatabaseConfig {
     poolMin: sourceEnv.DB_POOL_MIN,
     poolMax: sourceEnv.DB_POOL_MAX,
     ssl: sourceEnv.DB_SSL,
+    sslRejectUnauthorized: sourceEnv.DB_SSL_REJECT_UNAUTHORIZED,
     connectionTimeoutMs: sourceEnv.DB_CONNECTION_TIMEOUT_MS
   };
 }

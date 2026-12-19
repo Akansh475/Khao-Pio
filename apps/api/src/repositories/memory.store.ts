@@ -1549,6 +1549,10 @@ export class InMemoryTestStore implements DataStore {
       );
     }
 
+    if (input.validateBeforeCommit) {
+      await input.validateBeforeCommit();
+    }
+
     const now = new Date().toISOString();
     const actor = this.users.get(input.actorUserId);
     const fromStatus = order.status;

@@ -468,24 +468,37 @@ export class SquadDineService {
       .join(' | ');
 
     const fulfillmentType = input.fulfillmentType ?? 'PICKUP';
-    const order = await this.createGroupOrder(actorUserId, {
-      groupId: plan.groupId,
-      restaurantId: plan.selectedItem.restaurant.id,
-      diningPlanId: plan.id,
-      title: input.title?.trim() || `${plan.title} — Group Order`,
-      orderDeadline: input.orderDeadline ?? derivedDeadline,
-      fulfillmentType,
-      deliveryAddress:
-        input.deliveryAddress?.trim() ??
-        (fulfillmentType === 'PICKUP' ? plan.locationArea : ''),
-      maxIndividualBudget:
-        input.maxIndividualBudget !== undefined
-          ? input.maxIndividualBudget
-          : plan.maxBudgetPerPerson,
-      instructions: input.instructions?.trim() ?? contextNotes,
-      openImmediately: true
-    });
+    try {
+      const order = await this.createGroupOrder(actorUserId, {
+        groupId: plan.groupId,
+        restaurantId: plan.selectedItem.restaurant.id,
+        diningPlanId: plan.id,
+        title: input.title?.trim() || `${plan.title} — Group Order`,
+        orderDeadline: input.orderDeadline ?? derivedDeadline,
+        fulfillmentType,
+        deliveryAddress:
+          input.deliveryAddress?.trim() ??
+          (fulfillmentType === 'PICKUP' ? plan.locationArea : ''),
+        maxIndividualBudget:
+          input.maxIndividualBudget !== undefined
+            ? input.maxIndividualBudget
+            : plan.maxBudgetPerPerson,
+        instructions: input.instructions?.trim() ?? contextNotes,
+        openImmediately: true
+      });
 
-    return { order, created: true };
+      return { order, created: true };
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'DINING_PLAN_ORDER_ALREADY_EXISTS') {
+        const refreshedPlan = await this.getPlan(groupId, planId, actorUserId);
+        if (refreshedPlan.linkedOrderId) {
+          const existingOrder = await store.getGroupOrder(refreshedPlan.linkedOrderId);
+          if (existingOrder && existingOrder.status !== 'CANCELLED') {
+            return { order: existingOrder, created: false };
+          }
+        }
+      }
+      throw error;
+    }
   }
 }

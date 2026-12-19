@@ -430,13 +430,18 @@ export class SquadOrderService {
   ): Promise<GroupOrderDto> {
     const { order } = await this.loadAuthorizedOrder(orderId, actorUserId);
     await this.assertHost(order.groupId, actorUserId);
-    await this.revalidateOrderParticipantsBeforeFinalize(order);
     const store = this.getStore();
     return store.transitionGroupOrderStatus({
       orderId,
       toStatus: 'LOCKED',
       actorUserId,
-      reason: reason || 'Host locked order selections'
+      reason: reason || 'Host locked order selections',
+      validateBeforeCommit: async () => {
+        const latestOrder = await store.getGroupOrder(orderId);
+        if (latestOrder) {
+          await this.revalidateOrderParticipantsBeforeFinalize(latestOrder);
+        }
+      }
     });
   }
 
@@ -447,13 +452,18 @@ export class SquadOrderService {
   ): Promise<GroupOrderDto> {
     const { order } = await this.loadAuthorizedOrder(orderId, actorUserId);
     await this.assertHost(order.groupId, actorUserId);
-    await this.revalidateOrderParticipantsBeforeFinalize(order);
     const store = this.getStore();
     return store.transitionGroupOrderStatus({
       orderId,
       toStatus: 'PLACED',
       actorUserId,
       reason: reason || 'Host placed consolidated group order',
+      validateBeforeCommit: async () => {
+        const latestOrder = await store.getGroupOrder(orderId);
+        if (latestOrder) {
+          await this.revalidateOrderParticipantsBeforeFinalize(latestOrder);
+        }
+      },
       initialTrackingEvent: {
         stage: 'ORDER_CONFIRMED',
         title: 'Order confirmed (Demo)',

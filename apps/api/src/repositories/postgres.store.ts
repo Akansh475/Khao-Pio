@@ -3270,6 +3270,10 @@ export class PostgresDataStore implements DataStore {
         }
       }
 
+      if (input.validateBeforeCommit) {
+        await input.validateBeforeCommit();
+      }
+
       const timestampCol =
         input.toStatus === 'LOCKED'
           ? ', locked_at = now()'

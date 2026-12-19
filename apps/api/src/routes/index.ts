@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { PRODUCT_IDENTITY } from '@squadchoice/shared';
+import { env } from '../config/env.js';
 import { createRequireAuth } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rateLimit.js';
 import type { PaymentProvider } from '../providers/paymentProvider.js';
 import type { RestaurantProvider } from '../providers/restaurantProvider.js';
 import { resolveDataStore, type DataStore } from '../repositories/index.js';
@@ -37,10 +39,29 @@ export interface ApiRouterOptions {
   aiProvider?: AiProviderService;
   restaurantProvider?: RestaurantProvider;
   paymentProvider?: PaymentProvider;
+  enableRateLimit?: boolean;
+  rateLimitMaxAuth?: number;
+  rateLimitMaxAi?: number;
+  rateLimitWindowMs?: number;
 }
 
 export function createApiV1Router(options: ApiRouterOptions = {}) {
   const router = Router();
+
+  const rateLimitEnabled = options.enableRateLimit ?? env.NODE_ENV !== 'test';
+  const windowMs = options.rateLimitWindowMs ?? env.RATE_LIMIT_WINDOW_MS;
+  const authLimiter = createRateLimiter({
+    windowMs,
+    max: options.rateLimitMaxAuth ?? env.RATE_LIMIT_AUTH_MAX,
+    keyPrefix: 'auth',
+    enabled: rateLimitEnabled
+  });
+  const aiLimiter = createRateLimiter({
+    windowMs,
+    max: options.rateLimitMaxAi ?? env.RATE_LIMIT_AI_MAX,
+    keyPrefix: 'ai',
+    enabled: rateLimitEnabled
+  });
 
   const getStore = () => resolveDataStore(options.dataStore);
   const requireAuth = createRequireAuth(getStore);
@@ -97,6 +118,8 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
 
   router.use('/health', healthRouter);
   router.use('/meta', metaRouter);
+  router.post('/auth/login', authLimiter);
+  router.post('/auth/register', authLimiter);
   router.use('/auth', createAuthRouter(authService, requireAuth));
   router.use('/users', createUsersRouter(userService, requireAuth));
   router.use('/dine', createPublicDineRouter(discoveryService, squadDineService, requireAuth));
@@ -104,6 +127,9 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
   router.use('/orders', createOrdersRouter(squadOrderService, requireAuth));
   router.use('/pay', createPayRouter(squadPayService, requireAuth));
 
+  router.post('/groups/join', authLimiter);
+  router.post('/groups/:groupId/recommendations', aiLimiter);
+  router.post('/groups/:groupId/dine/plans/:planId/shortlist', aiLimiter);
   const groupsRouter = createGroupsRouter(groupService, requireAuth);
   groupsRouter.use('/:groupId', createSquadAiRouter(squadAiService, requireAuth));
   groupsRouter.use('/:groupId/voting', createVotingRouter(votingService, requireAuth));
@@ -112,7 +138,7 @@ export function createApiV1Router(options: ApiRouterOptions = {}) {
   groupsRouter.use('/:groupId/pay', createGroupPayRouter(squadPayService, requireAuth));
   router.use('/groups', groupsRouter);
 
-  router.use('/invitations', createInvitationsRouter(groupService, requireAuth));
+  router.use('/invitations', authLimiter, createInvitationsRouter(groupService, requireAuth));
 
   return router;
 }
