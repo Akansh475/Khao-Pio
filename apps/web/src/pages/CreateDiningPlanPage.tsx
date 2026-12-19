@@ -115,14 +115,22 @@ export function CreateDiningPlanPage() {
 
   const handleGroupChange = async (newGroupId: string) => {
     setSelectedGroupId(newGroupId);
+    setActiveGroupId(newGroupId || null);
+    setGroupDetail(null);
+    setSubmitError(null);
+    if (!newGroupId) return;
     try {
       const res = await apiClient.groups.getDetail(newGroupId);
       setGroupDetail(res.group);
       setPartySize(String(Math.max(1, res.group.memberCount)));
       setMaxBudgetPerPerson(String(res.group.maxBudgetPerPerson));
       setTitle(`${res.group.name} Dinner`);
-    } catch {
-      // Keep current values if preview fails
+    } catch (err) {
+      setSubmitError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to load details for the selected group.'
+      );
     }
   };
 

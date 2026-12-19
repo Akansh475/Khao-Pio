@@ -26,8 +26,10 @@ export class AppErrorBoundary extends Component<
     };
   }
 
-  override componentDidCatch(_error: Error, _info: ErrorInfo): void {
-    // Handled gracefully by fallback UI
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (import.meta.env.MODE !== 'test') {
+      console.error('[SquadChoice UI Boundary]', error, info.componentStack);
+    }
   }
 
   private handleReset = () => {

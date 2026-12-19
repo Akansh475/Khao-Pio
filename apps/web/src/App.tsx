@@ -1,47 +1,109 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { SQUAD_MODULES } from '@squadchoice/shared';
 import { ProtectedRoute, GuestOnlyRoute } from './components/auth/RouteGuards';
 import { PageShell } from './components/layout/PageShell';
+import { Container, LoadingSkeleton } from './components/ui';
 import { AppErrorBoundary } from './components/ui/AppErrorBoundary';
 import { AuthProvider } from './context/AuthContext';
 import { ActiveGroupProvider } from './context/GroupContext';
 import { ToastProvider } from './context/ToastContext';
-import { CreateDiningPlanPage } from './pages/CreateDiningPlanPage';
-import { CreateGroupOrderPage } from './pages/CreateGroupOrderPage';
-import { DiningPlanDetailPage } from './pages/DiningPlanDetailPage';
-import { GroupDashboardPage } from './pages/GroupDashboardPage';
-import { GroupOrderDetailPage } from './pages/GroupOrderDetailPage';
-import { GroupPreferencesPage } from './pages/GroupPreferencesPage';
-import { GroupsPage } from './pages/GroupsPage';
-import { GroupVotingPage } from './pages/GroupVotingPage';
-import { JoinGroupPage } from './pages/JoinGroupPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { ModulePreviewPage } from './pages/ModulePreviewPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { OrderCostCheckoutPage } from './pages/OrderCostCheckoutPage';
-import { OrderMenuPage } from './pages/OrderMenuPage';
-import { OrderPayPage } from './pages/OrderPayPage';
-import { OrderRestaurantDiscoveryPage } from './pages/OrderRestaurantDiscoveryPage';
-import { OrderSharedCartPage } from './pages/OrderSharedCartPage';
-import { OrderTrackingPage } from './pages/OrderTrackingPage';
-import { PaymentAllocationsPage } from './pages/PaymentAllocationsPage';
-import { PaymentCheckoutPage } from './pages/PaymentCheckoutPage';
-import { PaymentHistoryPage } from './pages/PaymentHistoryPage';
-import { PaymentRefundsPage } from './pages/PaymentRefundsPage';
-import { PaymentSessionHubPage } from './pages/PaymentSessionHubPage';
-import { PaymentStrategyPage } from './pages/PaymentStrategyPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { RecommendationDetailPage } from './pages/RecommendationDetailPage';
 import { RegisterPage } from './pages/RegisterPage';
-import { RestaurantDetailPage } from './pages/RestaurantDetailPage';
-import { RestaurantDiscoveryPage } from './pages/RestaurantDiscoveryPage';
-import { SquadAiDashboardPage } from './pages/SquadAiDashboardPage';
 import { SquadAiHubPage } from './pages/SquadAiHubPage';
-import { SquadDineDashboardPage } from './pages/SquadDineDashboardPage';
-import { SquadOrderDashboardPage } from './pages/SquadOrderDashboardPage';
-import { SquadPayDashboardPage } from './pages/SquadPayDashboardPage';
+
+const CreateDiningPlanPage = lazy(() =>
+  import('./pages/CreateDiningPlanPage').then((m) => ({ default: m.CreateDiningPlanPage }))
+);
+const CreateGroupOrderPage = lazy(() =>
+  import('./pages/CreateGroupOrderPage').then((m) => ({ default: m.CreateGroupOrderPage }))
+);
+const DiningPlanDetailPage = lazy(() =>
+  import('./pages/DiningPlanDetailPage').then((m) => ({ default: m.DiningPlanDetailPage }))
+);
+const GroupDashboardPage = lazy(() =>
+  import('./pages/GroupDashboardPage').then((m) => ({ default: m.GroupDashboardPage }))
+);
+const GroupOrderDetailPage = lazy(() =>
+  import('./pages/GroupOrderDetailPage').then((m) => ({ default: m.GroupOrderDetailPage }))
+);
+const GroupPreferencesPage = lazy(() =>
+  import('./pages/GroupPreferencesPage').then((m) => ({ default: m.GroupPreferencesPage }))
+);
+const GroupsPage = lazy(() =>
+  import('./pages/GroupsPage').then((m) => ({ default: m.GroupsPage }))
+);
+const GroupVotingPage = lazy(() =>
+  import('./pages/GroupVotingPage').then((m) => ({ default: m.GroupVotingPage }))
+);
+const JoinGroupPage = lazy(() =>
+  import('./pages/JoinGroupPage').then((m) => ({ default: m.JoinGroupPage }))
+);
+const OrderCostCheckoutPage = lazy(() =>
+  import('./pages/OrderCostCheckoutPage').then((m) => ({ default: m.OrderCostCheckoutPage }))
+);
+const OrderMenuPage = lazy(() =>
+  import('./pages/OrderMenuPage').then((m) => ({ default: m.OrderMenuPage }))
+);
+const OrderPayPage = lazy(() =>
+  import('./pages/OrderPayPage').then((m) => ({ default: m.OrderPayPage }))
+);
+const OrderRestaurantDiscoveryPage = lazy(() =>
+  import('./pages/OrderRestaurantDiscoveryPage').then((m) => ({
+    default: m.OrderRestaurantDiscoveryPage
+  }))
+);
+const OrderSharedCartPage = lazy(() =>
+  import('./pages/OrderSharedCartPage').then((m) => ({ default: m.OrderSharedCartPage }))
+);
+const OrderTrackingPage = lazy(() =>
+  import('./pages/OrderTrackingPage').then((m) => ({ default: m.OrderTrackingPage }))
+);
+const PaymentAllocationsPage = lazy(() =>
+  import('./pages/PaymentAllocationsPage').then((m) => ({ default: m.PaymentAllocationsPage }))
+);
+const PaymentCheckoutPage = lazy(() =>
+  import('./pages/PaymentCheckoutPage').then((m) => ({ default: m.PaymentCheckoutPage }))
+);
+const PaymentHistoryPage = lazy(() =>
+  import('./pages/PaymentHistoryPage').then((m) => ({ default: m.PaymentHistoryPage }))
+);
+const PaymentRefundsPage = lazy(() =>
+  import('./pages/PaymentRefundsPage').then((m) => ({ default: m.PaymentRefundsPage }))
+);
+const PaymentSessionHubPage = lazy(() =>
+  import('./pages/PaymentSessionHubPage').then((m) => ({ default: m.PaymentSessionHubPage }))
+);
+const PaymentStrategyPage = lazy(() =>
+  import('./pages/PaymentStrategyPage').then((m) => ({ default: m.PaymentStrategyPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const RecommendationDetailPage = lazy(() =>
+  import('./pages/RecommendationDetailPage').then((m) => ({ default: m.RecommendationDetailPage }))
+);
+const RestaurantDetailPage = lazy(() =>
+  import('./pages/RestaurantDetailPage').then((m) => ({ default: m.RestaurantDetailPage }))
+);
+const RestaurantDiscoveryPage = lazy(() =>
+  import('./pages/RestaurantDiscoveryPage').then((m) => ({ default: m.RestaurantDiscoveryPage }))
+);
+const SquadAiDashboardPage = lazy(() =>
+  import('./pages/SquadAiDashboardPage').then((m) => ({ default: m.SquadAiDashboardPage }))
+);
+const SquadDineDashboardPage = lazy(() =>
+  import('./pages/SquadDineDashboardPage').then((m) => ({ default: m.SquadDineDashboardPage }))
+);
+const SquadOrderDashboardPage = lazy(() =>
+  import('./pages/SquadOrderDashboardPage').then((m) => ({ default: m.SquadOrderDashboardPage }))
+);
+const SquadPayDashboardPage = lazy(() =>
+  import('./pages/SquadPayDashboardPage').then((m) => ({ default: m.SquadPayDashboardPage }))
+);
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -68,7 +130,16 @@ export function AppRoutes() {
           <PageShell>
             <ScrollManager />
             <AppErrorBoundary>
-              <Routes>
+              <Suspense
+                fallback={
+                  <section style={{ paddingBlock: 'var(--space-10)' }}>
+                    <Container>
+                      <LoadingSkeleton cards={3} label="Loading page" />
+                    </Container>
+                  </section>
+                }
+              >
+                <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/dine" element={<SquadDineDashboardPage />} />
             <Route path="/dine/discover" element={<RestaurantDiscoveryPage />} />
@@ -334,7 +405,8 @@ export function AppRoutes() {
             />
 
                 <Route path="*" element={<NotFoundPage />} />
-              </Routes>
+                </Routes>
+              </Suspense>
             </AppErrorBoundary>
           </PageShell>
         </ActiveGroupProvider>

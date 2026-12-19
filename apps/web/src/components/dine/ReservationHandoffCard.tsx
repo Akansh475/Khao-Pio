@@ -12,6 +12,12 @@ interface ReservationHandoffCardProps {
   onCopyContact?: (text: string) => void;
 }
 
+function getSafeExternalHttpUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  return /^https?:\/\/.+/i.test(trimmed) ? trimmed : null;
+}
+
 export function ReservationHandoffCard({
   restaurant,
   handoffStatus = 'NOT_STARTED',
@@ -95,11 +101,11 @@ export function ReservationHandoffCard({
           </div>
         ) : null}
 
-        {reservationHandoff.websiteUrl ? (
+        {getSafeExternalHttpUrl(reservationHandoff.websiteUrl) ? (
           <div className="sc-handoff-detail">
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Website</span>
             <a
-              href={reservationHandoff.websiteUrl}
+              href={getSafeExternalHttpUrl(reservationHandoff.websiteUrl)!}
               target="_blank"
               rel="noopener noreferrer"
               style={{
@@ -118,9 +124,10 @@ export function ReservationHandoffCard({
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
-        {reservationHandoff.supportsExternalBooking && reservationHandoff.bookingUrl ? (
+        {reservationHandoff.supportsExternalBooking &&
+        getSafeExternalHttpUrl(reservationHandoff.bookingUrl) ? (
           <a
-            href={reservationHandoff.bookingUrl}
+            href={getSafeExternalHttpUrl(reservationHandoff.bookingUrl)!}
             target="_blank"
             rel="noopener noreferrer"
             className="sc-button sc-button--primary sc-button--md"

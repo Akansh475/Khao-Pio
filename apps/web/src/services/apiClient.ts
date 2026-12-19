@@ -101,6 +101,8 @@ const AUTH_EXEMPT_401_PATHS = new Set([
   '/auth/logout'
 ]);
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
 async function fetchJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const baseUrl = webEnv.apiBaseUrl.replace(/\/$/, '');
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -113,13 +115,31 @@ async function fetchJson<T>(path: string, options: RequestOptions = {}): Promise
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(`${baseUrl}${normalizedPath}`, {
-    method: options.method ?? 'GET',
-    headers,
-    credentials: 'include',
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    signal: options.signal
-  });
+  const controller = new AbortController();
+  const callerSignal = options.signal;
+  if (callerSignal?.aborted) {
+    controller.abort(callerSignal.reason);
+  }
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  const timeoutId = setTimeout(() => {
+    controller.abort(new DOMException('Request timed out', 'TimeoutError'));
+  }, DEFAULT_REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${normalizedPath}`, {
+      method: options.method ?? 'GET',
+      headers,
+      credentials: 'include',
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timeoutId);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
 
   let payload: ApiResponse<T> | null = null;
   try {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
@@ -46,6 +46,7 @@ function formatPlanStatusLabel(status: DiningPlanDto['status']): {
 export function SquadDineDashboardPage() {
   const { status } = useAuth();
   const { activeGroupId, setActiveGroupId } = useActiveGroup();
+  const initialActiveGroupIdRef = useRef(activeGroupId);
   const navigate = useNavigate();
   const groupSelectId = useId();
 
@@ -67,8 +68,9 @@ export function SquadDineDashboardPage() {
       const planList = Array.isArray(planRes?.plans) ? planRes.plans : [];
       setGroups(groupList);
       setPlans(planList);
+      const preferredId = initialActiveGroupIdRef.current;
       const preferred =
-        (activeGroupId ? groupList.find((g) => g.id === activeGroupId) : undefined) ??
+        (preferredId ? groupList.find((g) => g.id === preferredId) : undefined) ??
         groupList.find((g) => g.role === 'HOST') ??
         groupList[0];
       if (preferred) {
@@ -86,7 +88,7 @@ export function SquadDineDashboardPage() {
         setLoading(false);
       }
     }
-  }, [activeGroupId]);
+  }, []);
 
   useEffect(() => {
     if (status !== 'authenticated') return;
