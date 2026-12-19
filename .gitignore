@@ -8,10 +8,12 @@ dist/
 build/
 *.tsbuildinfo
 
-# Environment variables
+# Environment variables & certificates
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
 
 # Logs
 logs/

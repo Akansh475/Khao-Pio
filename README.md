@@ -42,11 +42,11 @@ cp .env.example .env
      ```env
      DATABASE_URL=postgresql://postgres:postgres@localhost:5432/squadchoice?schema=public
      ```
-   - Apply the SQL migrations (`001_part2_auth_and_groups.sql`, `002_part3_squadai_and_voting.sql`, `003_part4_squaddine.sql`, `004_part5_squadorder.sql`, and `005_part6_squadpay.sql`):
+   - Apply the SQL migrations (`001` through `007` in `apps/api/src/db/migrations/`):
      ```sh
      npm run db:migrate
      ```
-   *(If `DATABASE_URL` is left empty, `/api/v1/health` reports `database.state: "unconfigured"` and database-backed routes return `503 DATABASE_NOT_CONFIGURED` rather than simulating persistence.)*
+   *(If `DATABASE_URL` is left empty in development, `/api/v1/health` reports `database.state: "unconfigured"` and database-backed routes return `503 DATABASE_NOT_CONFIGURED`. Production mode requires `DATABASE_URL`, a custom 32+ char `JWT_SECRET`, and explicit non-wildcard `CORS_ORIGIN` — see [docs/PRODUCTION_DEPLOYMENT.md](./docs/PRODUCTION_DEPLOYMENT.md).)*
 
 4. Optional SquadAI & SquadDine Provider Configuration (Backend-only):
 

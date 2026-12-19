@@ -12,6 +12,7 @@
     "dev:api": "npm run build -w @squadchoice/shared && npm run dev -w @squadchoice/api",
     "dev:web": "npm run build -w @squadchoice/shared && npm run dev -w @squadchoice/web",
     "build": "npm run build -w @squadchoice/shared && npm run build -w @squadchoice/api && npm run build -w @squadchoice/web",
+    "start": "npm run build -w @squadchoice/shared && npm run start -w @squadchoice/api",
     "db:migrate": "npm run build -w @squadchoice/shared && npm run db:migrate -w @squadchoice/api",
     "typecheck": "npm run build -w @squadchoice/shared && npm run typecheck -w @squadchoice/api && npm run typecheck -w @squadchoice/web",
     "test": "npm run build -w @squadchoice/shared && npm run test -w @squadchoice/api && npm run test -w @squadchoice/web",
